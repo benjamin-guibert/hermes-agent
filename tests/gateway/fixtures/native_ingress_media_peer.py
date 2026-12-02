@@ -270,7 +270,9 @@ if __name__ == '__main__':
                       TELEGRAM_ALLOWED_USERS='fixture-user')
     Path(os.environ['HERMES_HOME'], 'config.yaml').write_text(
         f'model:\n  default: local-wire-stub\n  provider: custom\n  base_url: {base_url}\n'
-        f'auxiliary:\n  title_generation:\n    enabled: false\nterminal:\n  cwd: {os.environ["HERMES_HOME"]}\n')
+        f'auxiliary:\n  title_generation:\n    enabled: false\nterminal:\n  cwd: {os.environ["HERMES_HOME"]}\n'
+        # The pause contract for a lost turn; with the switch on, boot settles a chat turn by itself.
+        'gateway:\n  messaging_auto_discard_lost_turns: false\n')
     status = 0
     try:
         asyncio.run(probe(sys.argv[1], peer))
