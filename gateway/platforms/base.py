@@ -19,6 +19,7 @@ import uuid
 import weakref
 from abc import ABC, abstractmethod
 from hermes_dir_acl import make_user_dir, unusable_dir_remedy
+from gateway.platforms.base_admission import note_unhandled_inbound
 from gateway.platforms.base_log_safety import _log_safe_path, describe_proxy_error, env_proxy_for_redaction, safe_proxy_url_for_log, safe_url_for_log
 from gateway.platforms.base_image_sniff import _looks_like_image
 from gateway.platforms.base_media_flags import pad_inline_flags
@@ -1823,6 +1824,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
         self.platform = platform
         self._message_handler: Optional[MessageHandler] = None
         self._no_message_handler_logged: bool = False
+        self._admission_withdrawn = False  # a handler was removed: the shutdown drain
         self._reaction_handler: Optional[Callable[[dict[str, Any]], Awaitable[None]]] = None
         # Runner-owned boundary for normalized events: auth/profile state never lives in an adapter.
         self._platform_event_handler: Optional[Callable[[dict[str, Any], Any], Awaitable[None]]] = None
@@ -2214,8 +2216,14 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
         return self._running
 
     def set_message_handler(self, handler: MessageHandler) -> None:
-        """Set the incoming-message handler (MessageEvent -> optional response str)."""
+        """Set the incoming-message handler (MessageEvent -> optional response str); ``None`` after a
+        handler is the shutdown drain withdrawing admission."""
+        self._admission_withdrawn = handler is None and (self._admission_withdrawn or self._message_handler is not None)
         self._message_handler = handler
+
+    def defer_refused_inbound(self, event: MessageEvent) -> None:
+        """The runner refused *event* only because it drains for a stop. An adapter that can give it a
+        turn after the restart records it here (Discord's stop replay); the default keeps the notice."""
 
     def set_platform_event_handler(
         self, handler: Optional[Callable[[dict[str, Any], Any], Awaitable[None]]]) -> None:
@@ -3853,13 +3861,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
         task so new messages (and interrupts) can arrive while an agent runs."""
         event._gateway_accepted = False
         if not self._message_handler:
-            # No handler = every inbound silently discarded on an adapter that still polls and sends;
-            # say so once per adapter (#102260).
-            if not getattr(self, "_no_message_handler_logged", False):
-                self._no_message_handler_logged = True
-                logger.error("[%s] Dropping inbound message: no gateway message handler is installed on this "
-                             "adapter. The adapter is connected and can send, but every inbound message is "
-                             "discarded.", self.name)
+            note_unhandled_inbound(self, event)
             return
 
         if event.allow_gateway_control:
