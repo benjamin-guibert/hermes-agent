@@ -196,8 +196,12 @@ class SessionLifecycleMixin:
         return "suspended" if entry.suspended else None
 
     def _update_entry(self, session_key: str, mutate) -> bool:
-        """Apply ``mutate(entry)`` under ``_lock`` and full-save outside ``_lock``; False when the
-        entry is missing or *mutate* returned False (nothing to persist)."""
+        """Apply ``mutate(entry)`` under ``_lock`` and persist that ONE row; False when the entry is
+        missing or *mutate* returned False (nothing to persist). *mutate* never changes the key ->
+        session_id mapping (structural changes take ``_save()``), so the single-row UPSERT writes the
+        same row as a full rewrite; on an event loop the write runs on a worker. After a fallback-only
+        startup load the row may be stale against state.db, so until the recovered rows merge the
+        change takes the reconciling full save, which leaves state.db alone while it is unreadable."""
         self._ensure_loaded()
         with self._lock:
             entry = self._entries.get(session_key)
@@ -207,8 +211,6 @@ class SessionLifecycleMixin:
                 not getattr(self, "_routing_db_loaded", False)
                 and getattr(self, "_routing_fallback_baseline", None) is not None
             )
-            data = None if needs_reconcile else self._routing_data_locked()
-            generation = 0 if needs_reconcile else self._next_full_snapshot_generation_locked()
         if needs_reconcile:
             # Reconcile recovered state.db off-lock before a full-index write so DB-only routes
             # are never erased if state.db recovered after startup fallback.
@@ -216,22 +218,26 @@ class SessionLifecycleMixin:
             with self._lock:
                 data = self._routing_data_locked()
                 generation = self._next_full_snapshot_generation_locked()
-        assert data is not None
-        self._persist_routing_data(data, generation)
+            self._persist_routing_data(data, generation)
+            return True
+        from gateway.session_entry_saves import save_entry_off_loop
+        save_entry_off_loop(self, session_key)
         return True
 
     def _update_entry_metadata(self, session_key: str, mutate) -> bool:
         """``_update_entry`` that saves only the key's current row after releasing ``_lock``, as
         ``update_session`` does; that row save leaves the sessions.json mirror as it was, while its
-        full-rewrite fallback (no state.db, failed upsert) can refresh it. A failed save raises. If a
-        reset replaced the entry before the save, the replacement's row is saved; if the key is
-        gone, nothing is."""
+        full-rewrite fallback (no state.db, failed upsert) can refresh it. A failed save raises on a
+        plain thread; on an event loop the save runs on a worker, which logs a failure. If a reset
+        replaced the entry before the save, the replacement's row is saved; if the key is gone,
+        nothing is."""
         self._ensure_loaded()
         with self._lock:
             entry = self._entries.get(session_key)
             if entry is None or mutate(entry) is False:
                 return False
-        self._save_entry(session_key)
+        from gateway.session_entry_saves import save_entry_off_loop
+        save_entry_off_loop(self, session_key)
         return True
 
     def _update_all_entries_locked(self, mutate) -> int:

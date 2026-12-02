@@ -333,8 +333,9 @@ def _telegram_entry(chat_id: str, session_id: str) -> SessionEntry:
 
 
 def test_turn_marker_survives_whole_index_save_of_another_session(tmp_path, monkeypatch):
-    """``suspend_session`` on key B snapshots the index after ``mark_turn_active`` on key A took its
-    revision but before A published, then saves after A returned: SQLite keeps A's token."""
+    """``suspend_session`` on key B saves after ``mark_turn_active`` on key A took its revision but
+    before A published, and lands after A returned: SQLite keeps A's token. B's flag change is a
+    one-row save (carry), so it is paused there; a whole-index save would pause in the same place."""
     import json
 
     store = _make_store(tmp_path)
@@ -347,7 +348,7 @@ def test_turn_marker_survives_whole_index_save_of_another_session(tmp_path, monk
 
     a_in_save, release_a = threading.Event(), threading.Event()
     b_snapshotted, release_b = threading.Event(), threading.Event()
-    orig_save_entry, orig_persist = store._save_entry, store._persist_routing_data
+    orig_save_entry = store._save_entry
     calls = []
 
     def paused_save_entry(*args, **kwargs):
@@ -355,16 +356,12 @@ def test_turn_marker_survives_whole_index_save_of_another_session(tmp_path, monk
         if len(calls) == 1:
             a_in_save.set()
             assert release_a.wait(5.0)
-        return orig_save_entry(*args, **kwargs)
-
-    def paused_persist(data, generation):
-        if threading.current_thread().name == "suspend-b":
+        elif threading.current_thread().name == "suspend-b":
             b_snapshotted.set()
             assert release_b.wait(5.0)
-        return orig_persist(data, generation)
+        return orig_save_entry(*args, **kwargs)
 
     monkeypatch.setattr(store, "_save_entry", paused_save_entry)
-    monkeypatch.setattr(store, "_persist_routing_data", paused_persist)
     tokens: list = []
     marker = threading.Thread(target=lambda: tokens.append(store.mark_turn_active(entry_a.session_key)), daemon=True)
     suspender = threading.Thread(target=lambda: store.suspend_session(entry_b.session_key), name="suspend-b",
