@@ -7,6 +7,7 @@ from dataclasses import replace
 
 from gateway.platforms.event import MessageEvent, ProcessingOutcome
 from gateway.platforms.base_delivery_ledger import final_reply_scope
+from gateway.run_config_loaders import GatewayConfigLoadersMixin
 from gateway.session_envelope import restore_native
 from gateway.session_producer_lifecycle import (
     close_observed_turn, close_producer_turn, close_settled_turn, producer_turn)
@@ -381,8 +382,8 @@ async def execute_admission(authority, ref, row):
                     event.text = '\n'.join(part['text'] for part in prepared['content'] if part.get('type') == 'text')
                 event.allow_gateway_control = False
                 event.internal = True  # trust comes from the private binding and preclaim, never client JSON
-            response = await authority.runner._handle_message(event)
-            result = captured.get('terminal_result', captured.get('result'))
+            response, unwinding = await _handle_until_stopped(authority, ref, row, event)
+            result = None if unwinding else captured.get('terminal_result', captured.get('result'))
             if result is None:
                 # No TurnRunner result means the handler answered without executing the turn.
                 # A turn that never ran because it failed (agent initialization raised, history
@@ -443,6 +444,54 @@ def _launch_body_if_launch_owner(authority):
         return nullcontext()
     from tui_gateway.launch_profile_policy import launch_body
     return launch_body()
+
+
+_STOP_UNWIND_BOUND_S = 5.0  # the adapter's cancel bound (``cancel_session_processing``)
+
+
+async def _handle_until_stopped(authority, ref, row, event):
+    """``(response, unwinding)``: the admitted turn's handler, as ``(None, True)`` when a messaging
+    /stop stopped it and it did not return within the adapter's cancel bound.
+
+    The adapter lets such a task unwind in the background so the chat's next message runs; the FIFO
+    waited for it, so every message after /stop waited behind the stopped turn (or a later /stop
+    cancelled it). With ``display.stop_followup_rescue`` the FIFO moves on the same way: the stopped
+    turn's generation is no longer current, so its late result is discarded, never delivered.
+    """
+    handler = authority.runner._handle_message(event)
+    if not GatewayConfigLoadersMixin._load_stop_followup_rescue():  # read in the owning profile's scope
+        return await handler, False
+    task = asyncio.ensure_future(handler)
+    stopped = authority.stop_signals[ref.session_id] = (row['generation'], asyncio.Event())
+    try:
+        while not task.done():
+            if stopped[1].is_set():
+                if not (await asyncio.wait({task}, timeout=_STOP_UNWIND_BOUND_S))[0]:
+                    logger.warning("Stopped turn of session %s did not exit within %ss; the next message "
+                                   "runs while it unwinds in the background", ref.session_id, _STOP_UNWIND_BOUND_S)
+                    authority.runner._retain_background_task(task)
+                    return None, True
+                break
+            signal = asyncio.ensure_future(stopped[1].wait())
+            try:
+                await asyncio.wait({task, signal}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                signal.cancel()
+        return task.result(), False
+    except asyncio.CancelledError:
+        task.cancel()
+        await asyncio.wait({task})
+        raise
+    finally:
+        if authority.stop_signals.get(ref.session_id) is stopped:
+            del authority.stop_signals[ref.session_id]
+
+
+def release_stopped_turn(authority, ref, generation):
+    """A messaging /stop of the claim *generation*: its FIFO stops waiting (``_handle_until_stopped``)."""
+    stopped = authority.stop_signals.get(ref.session_id)
+    if stopped is not None and stopped[0] == generation:
+        stopped[1].set()
 
 
 @asynccontextmanager
