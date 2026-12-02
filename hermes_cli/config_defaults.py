@@ -6,7 +6,7 @@ docs of config.yaml.
 
 from typing import Any
 from hermes_cli.config_defaults_auxiliary import _aux
-from hermes_cli.config_defaults_carry import AGENT_CARRY_DEFAULTS, DISCORD_CARRY_DEFAULTS
+from hermes_cli.config_defaults_carry import AGENT_CARRY_DEFAULTS, DISCORD_CARRY_DEFAULTS, GATEWAY_CARRY_DEFAULTS
 from hermes_cli.config_defaults_voice import VOICE_DEFAULTS
 
 #: Image every container terminal backend (docker/modal/daytona, the singularity plugin) uses unless the
@@ -2056,6 +2056,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "api_port": 0,  # native clients' private loopback listener; 0 = ephemeral, pin it for an OS sandbox
         # Seconds a SIGTERM-interrupted agent unwinds before teardown (short: service stop budgets).
         "signal_interrupt_grace_timeout": 1,
+        **GATEWAY_CARRY_DEFAULTS,
         "service_install_choice": None,  # null | install | decline; never authorizes ordinary launch installation.
         # Durable delivery-obligation ledger: final responses are recorded in state.db around the platform send; a
         # gateway that died between finalize and platform ACK redelivers on next boot (ambiguous cases carry a
