@@ -14,12 +14,14 @@ import logging
 import os
 import threading
 from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import Any, List, Optional
 
+from gateway.config import Platform
+from gateway.outbound.operation import outbound_delivery
 from gateway.inbound_reply_context import record_cron_delivery, recording_cron_delivery
 from gateway.outbound.targets import unknown_platform_error
 from cron import inbox as _inbox
+from cron.scheduler_delivery_target import _TargetDelivery, _note_target_error, _retain_guarded_unknown
 
 
 # Log-record parity with the origin module.
@@ -1131,6 +1133,7 @@ def _record_delivery_verification(job: dict, unverified_targets: list) -> None:
               if receipt["status"] in ("queued", "claimed")} or None
     values = {key: value for key, value in {
         "last_delivery_unverified": new_value, "last_delivery_queued": queued,
+        "last_delivery_outcome": job.pop("_delivery_outcome", None),
         "last_delivery_reached_none": job.pop("_delivery_reached_none", None) or None,
     }.items() if (job.get(key) or None) != value}
     if not values:
@@ -1143,57 +1146,16 @@ def _record_delivery_verification(job: dict, unverified_targets: list) -> None:
         logger.debug("Job '%s': could not record delivery verification: %s", job.get("id"), exc)
 
 
-@dataclass
-class _TargetDelivery:
-    """Per-target delivery state shared by the live-adapter and standalone lanes."""
-
-    job: dict
-    platform: Any
-    platform_name: str
-    chat_id: str
-    thread_id: Optional[str]
-    transport: Any
-    pconfig: Any
-    runtime_adapter: Any
-    target_adapters: Any
-    config: Any
-    loop: Any
-    notify_delivery: bool
-    origin: dict
-    origin_target: bool
-    origin_user_id: Optional[str]
-    is_dm_target: bool
-    mirror_text: str
-    mirror_this_target: bool
-    in_channel_surface: bool
-    inchannel_continuable: bool
-    opened_thread_id: Optional[str]
-    live_adapter_ready: bool = False
-    force_document: bool = False  # [[as_document]]: images go unrecompressed
-    live_error: Optional[str] = None  # the live lane's own rejection string, e.g. "send_path_degraded"
-    # The adapter's SendResult.retryable verdict for live_error (carried by DeliverySendError on the
-    # exception arm, read off the SendResult on the unconfirmed arm). The string alone is ambiguous —
-    # Telegram's "Not connected" is retryable while the bot client rebuilds, permanent when the fatal
-    # is not — so the queue gate keys on this flag, not on widening a string set.
-    live_retryable: Optional[bool] = None
-    standalone_in_flight: bool = False  # the standalone send may have delivered (timeout, lost answer, partial)
-    run_session_id: Optional[str] = None  # the agent run's own session when this send is its answer (#165500)
-
-    @property
-    def is_relay(self) -> bool:
-        return self.transport is not None and self.transport.is_relay
-
-    @property
-    def where(self) -> str:
-        # A topic-routed target without its thread id names the wrong lane in failure reports.
-        base = f"{self.platform_name}:{self.chat_id}"
-        return f"{base}:{self.thread_id}" if self.thread_id else base
-
-
-def _note_target_error(job: dict, msg: str, errors: list) -> None:
-    """Log a per-target delivery failure as a WARNING and record it in ``errors``."""
-    logger.warning("Job '%s': %s", job["id"], msg)
-    errors.append(msg)
+def _record_delivery_outcome(job, reached, errors, unverified):
+    if unverified:
+        outcome = "unknown"
+    elif reached:
+        outcome = "partial" if errors else "reached"
+    else:
+        outcome = "none" if errors else "reached"
+    job["_delivery_outcome"] = outcome
+    job["_delivery_reached_none"] = outcome == "none"
+    _record_delivery_verification(job, unverified)
 
 
 def _warn_live_lane_failure(job: dict, msg: str, is_relay: bool) -> None:
@@ -1395,14 +1357,19 @@ def _live_send_text(
     except PartialDeliveryError as ex:
         # The head of a split send is already on screen: a standalone resend would duplicate it.
         raw = getattr(ex.result, "raw_response", None) or {}
+        if raw.get("chat_id"):
+            t.delivery_receipt = raw
         _note_target_error(
             job, f"live adapter send to {t.where} delivered {raw.get('delivered_chunks', '?')} of "
             f"{raw.get('total_chunks', '?')} chunks, then failed: {ex}", delivery_errors)
-        return True, False, None
+        ids = raw.get("message_ids") or []
+        return True, False, ids[0] if ids else None
     except Exception as ex:
         # Real send error (not a slow confirmation): fall through to standalone. The router raises
         # a failed SendResult's error string, so this is where send_path_degraded arrives. The
         # adapter's retryable verdict rides DeliverySendError.send_retryable (None if it didn't).
+        if _retain_guarded_unknown(t, ex, delivery_errors, unverified_targets):
+            return False, False, None
         t.live_error = str(ex)
         t.live_retryable = getattr(ex, "send_retryable", None)
         target_errors.append(f"live adapter send failed: {ex}")
@@ -1411,6 +1378,8 @@ def _live_send_text(
     # _deliver_to_platform returns a SendResult, or a plain dict {"success": True, "delivered":
     # False, ...} when the silence-narration filter drops the message.
     send_raw_response = _result_field(send_result, "raw_response")
+    if isinstance(send_raw_response, dict) and send_raw_response.get("chat_id"):
+        t.delivery_receipt = send_raw_response
     delivered_message_id = _result_field(send_result, "message_id")
     _evidence_gap: list = []
     send_success = _confirm_adapter_delivery(send_result, job["id"], _evidence_gap)
@@ -1480,9 +1449,17 @@ def _live_send_media(
                 routed_media_metadata["user_id"] = logical_home.user_id
             if logical_home.scope_id:
                 routed_media_metadata["scope_id"] = logical_home.scope_id
+    def record_media(result):
+        raw = getattr(result, "raw_response", None)
+        if isinstance(raw, dict) and raw.get("chat_id"):
+            previous = t.delivery_receipt or {}
+            ids = list(dict.fromkeys([*(previous.get("message_ids") or []), *(raw.get("message_ids") or [])]))
+            t.delivery_receipt = {**previous, **raw, "message_ids": ids}
+        record_cron_delivery(t.platform_name, t.chat_id, t.mirror_text, result)
+    receipt_kwargs = {"record_delivery": record_media} if t.platform == Platform.DISCORD else {}
     _media_errors = _send_media_via_adapter(
         t.runtime_adapter, t.chat_id, media_files, routed_media_metadata or None, t.loop, t.job,
-        platform=t.platform, force_document=t.force_document,
+        platform=t.platform, force_document=t.force_document, **receipt_kwargs,
     )
     if (topic_name and len(media_files) == sum("thread not found" in e.lower() for e in _media_errors)
             and _resolve_named_dm_topic(t, topic_name, routed_media_metadata, delivery_errors,
@@ -1503,13 +1480,15 @@ def _seed_live_delivery_sessions(t: _TargetDelivery, delivered_message_id) -> No
     Thread seeding is deferred here so open-succeeds/deliver-fails never seeds an unseen brief."""
     job = t.job
     origin = t.origin
+    actual_chat = (t.delivery_receipt or {}).get("chat_id", t.chat_id)
+    actual_thread = (t.delivery_receipt or {}).get("thread_id", t.thread_id)
     seed_kwargs = dict(
         chat_name=origin.get("chat_name"), is_dm=t.is_dm_target, scope_id=origin.get("scope_id"))
     thread_seeded = False
     inchannel_seeded = False
     if t.opened_thread_id:
         _seed_cron_thread_session(
-            job, t.runtime_adapter, t.platform_name, t.chat_id, t.opened_thread_id, t.mirror_text,
+            job, t.runtime_adapter, t.platform_name, actual_chat, t.opened_thread_id, t.mirror_text,
             **seed_kwargs,
         )
         thread_seeded = True
@@ -1518,7 +1497,7 @@ def _seed_live_delivery_sessions(t: _TargetDelivery, delivered_message_id) -> No
     # seed without mirror opt-in; others only via _inchannel_seed_allowed (user-less seed = orphan).
     if t.in_channel_surface and t.inchannel_continuable and not thread_seeded:
         inchannel_seeded = _seed_cron_channel_session(
-            job, t.runtime_adapter, t.platform_name, t.chat_id, t.mirror_text,
+            job, t.runtime_adapter, t.platform_name, actual_chat, t.mirror_text,
             user_id=t.origin_user_id, **seed_kwargs)
         if not inchannel_seeded:
             logger.warning(
@@ -1529,7 +1508,7 @@ def _seed_live_delivery_sessions(t: _TargetDelivery, delivered_message_id) -> No
         # which the flat seed never touches. Seed it too so BOTH reply surfaces continue the job.
         if delivered_message_id:
             _seed_cron_thread_session(
-                job, t.runtime_adapter, t.platform_name, t.chat_id, str(delivered_message_id),
+                job, t.runtime_adapter, t.platform_name, actual_chat, str(delivered_message_id),
                 t.mirror_text,
                 **seed_kwargs)
     elif t.in_channel_surface and not t.inchannel_continuable:
@@ -1539,14 +1518,15 @@ def _seed_live_delivery_sessions(t: _TargetDelivery, delivered_message_id) -> No
             "origin conversation, and not a mirror-eligible "
             "fallback/opted-in target the seed can key) — seed "
             "skipped; the plain mirror below may still apply",
-            job["id"], t.platform_name, t.chat_id,
+            job["id"], t.platform_name, actual_chat,
             origin.get("platform"), origin.get("chat_id"), origin.get("thread_id"))
     _maybe_mirror_cron_delivery(
-        job, t.platform_name, t.chat_id, t.mirror_text, thread_id=t.thread_id,
+        job, t.platform_name, actual_chat, t.mirror_text, thread_id=actual_thread,
         user_id=t.origin_user_id,
         enabled=t.mirror_this_target and not thread_seeded and not inchannel_seeded)
 
 
+@outbound_delivery
 def _deliver_via_live_adapter(
     t: _TargetDelivery, cleaned_text: str, media_files: list, *, target_errors: list,
     delivery_errors: list, unverified_targets: list,
@@ -1594,8 +1574,8 @@ def _deliver_via_live_adapter(
             logger.info(
                 # Log WHERE it went: a wrong-lane ghost delivery looks like a real one without it (#77763).
                 "Job '%s': delivered to %s:%s via live adapter thread=%s message_id=%s",
-                job["id"], t.platform_name, t.chat_id,
-                route_thread_id if route_thread_id is not None else "-",
+                job["id"], t.platform_name, (t.delivery_receipt or {}).get("chat_id", t.chat_id),
+                (t.delivery_receipt or {}).get("thread_id", route_thread_id) or "-",
                 delivered_message_id if delivered_message_id is not None else "-")
             delivered = True
             _seed_live_delivery_sessions(t, delivered_message_id)
@@ -1613,6 +1593,8 @@ def _deliver_standalone(
     """Standalone fallback for a target the live lane did not deliver; True once the text was sent,
     in full or in part (a split send that failed after a chunk landed)."""
     job = t.job
+    if t.replay_blocked:
+        return False
     if t.is_relay:
         # Relay owns the destination and credential; a native retry could duplicate — fail closed.
         if not target_errors:
@@ -1620,6 +1602,8 @@ def _deliver_standalone(
         delivery_errors.extend(target_errors)
         return
     result, err = _standalone_send(t, content, media_files)
+    if isinstance(result, dict) and result.get("chat_id"):
+        t.delivery_receipt = result
     partial = False
     if err is None and result and result.get("error"):
         # Not inside an except block — the error comes from the result dict, no traceback.
@@ -1657,7 +1641,8 @@ def _deliver_standalone(
         msg = f"delivery warning: {_w} (target {t.where})"
         logger.error("Job '%s': %s", job["id"], msg)
         delivery_errors.append(msg)
-    logger.info("Job '%s': delivered to %s:%s", job["id"], t.platform_name, t.chat_id)
+    logger.info("Job '%s': delivered to %s:%s", job["id"], t.platform_name,
+                (t.delivery_receipt or {}).get("chat_id", t.chat_id))
     record_cron_delivery(t.platform_name, t.chat_id, content.strip(), result)  # replies to ANY chunk framed
     # Thread seeding only happens on the live lane, so no thread_seeded gate applies here.
     _maybe_mirror_cron_delivery(
@@ -1981,8 +1966,7 @@ def _deliver_result(
         job["_notification_all_targets_suppressed"] = True
     else:
         delivery_errors.extend(policy_drop_errors)
-    job["_delivery_reached_none"] = bool(delivery_errors) and not reached
-    _record_delivery_verification(job, unverified_targets)
+    _record_delivery_outcome(job, reached, delivery_errors, unverified_targets)
     return "; ".join(delivery_errors) if delivery_errors else None
 
 
