@@ -22,7 +22,7 @@ async def test_startup_process_checkpoint_recovery_runs_off_the_event_loop(tmp_p
     loop_thread = threading.get_ident()
     seen = []
 
-    def recover():
+    def recover(**_kwargs):  # the startup passes restore_notices=True
         seen.append(threading.get_ident())
         return 0
     monkeypatch.setattr("terminal_backends.process_registry.process_registry.recover_from_checkpoint", recover)
