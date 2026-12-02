@@ -1489,8 +1489,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "free_response_channels": "",  # comma-separated channel IDs answered without mention
         "allowed_channels": "",  # if set, ONLY respond in these channel IDs (whitelist)
         "auto_thread": True,  # auto-create threads on @mention in channels (like Slack)
-        # Opt in to threads in free-response channels. Env: DISCORD_FREE_RESPONSE_AUTO_THREAD.
-        "free_response_auto_thread": False,
+        "free_response_auto_thread": False,  # opt in to threads in free-response channels (env: DISCORD_FREE_RESPONSE_AUTO_THREAD)
         "thread_require_mention": False,  # require @mention in threads too (multi-bot threads)
         **DISCORD_CARRY_DEFAULTS,
         # Bot authors must type @thisbot to trigger a reply; Discord reply pings alone do not count.
