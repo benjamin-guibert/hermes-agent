@@ -180,26 +180,31 @@ class SessionLifecycleMixin:
         return "suspended" if entry.suspended else None
 
     def _update_entry(self, session_key: str, mutate) -> bool:
-        """Apply ``mutate(entry)`` under ``_lock`` and full-save; False when the entry is missing
-        or *mutate* returned False (nothing to persist)."""
+        """Apply ``mutate(entry)`` under ``_lock`` and persist that ONE row; False when the entry is
+        missing or *mutate* returned False (nothing to persist). *mutate* never changes the key ->
+        session_id mapping (structural changes take ``_save()``), so the single-row UPSERT writes the
+        same row as a full rewrite; on an event loop the write runs on a worker."""
         with self._lock:
             entry = self._entry_locked(session_key)
             if entry is None or mutate(entry) is False:
                 return False
-            self._save()
-            return True
+        from gateway.session_entry_saves import save_entry_off_loop
+        save_entry_off_loop(self, session_key)
+        return True
 
     def _update_entry_metadata(self, session_key: str, mutate) -> bool:
         """``_update_entry`` that saves only the key's current row after releasing ``_lock``, as
         ``update_session`` does; that row save leaves the sessions.json mirror as it was, while its
-        full-rewrite fallback (no state.db, failed upsert) can refresh it. A failed save raises. If a
-        reset replaced the entry before the save, the replacement's row is saved; if the key is
-        gone, nothing is."""
+        full-rewrite fallback (no state.db, failed upsert) can refresh it. A failed save raises on a
+        plain thread; on an event loop the save runs on a worker, which logs a failure. If a reset
+        replaced the entry before the save, the replacement's row is saved; if the key is gone,
+        nothing is."""
         with self._lock:
             entry = self._entry_locked(session_key)
             if entry is None or mutate(entry) is False:
                 return False
-        self._save_entry(session_key)
+        from gateway.session_entry_saves import save_entry_off_loop
+        save_entry_off_loop(self, session_key)
         return True
 
     def _update_all_entries_locked(self, mutate) -> int:
