@@ -564,6 +564,8 @@ The first time you message a busy agent on any platform, Hermes appends a one-li
 
 If you find the busy acknowledgment noisy, set `display.busy_ack_enabled: false`. Input handling is unchanged; only the confirmation message is hidden.
 
+`display.stop_followup_rescue` (default `true`) keeps every message you send after `/stop` answered when the stopped task is slow to exit. When the stopped task has not returned 5 seconds after `/stop`, your next message starts its own turn while the old task unwinds in the background, and a later `/stop` reaches that new turn. A follow-up the stopped task still held (a steer it never used, or a queued message) also starts its own turn, with one warning in the gateway log. The stopped turn's own answer is still dropped. Set it to `false` to restore the old behaviour, where later messages wait for the stopped task to return.
+
 ## Clarify Questions (Multi-Select)
 
 When the agent uses the `clarify` tool to ask you a question, the gateway renders the choices as a numbered prompt (or native buttons on platforms that support them). Clarify supports **multi-select** questions too — the agent can let you pick several options at once:

@@ -696,6 +696,7 @@ class GatewayInboundMixin(
                 authority.fence_route(_quick_key)
             return
         from gateway.session_contract import SessionActor, SessionRef
+        from gateway.session_ingress import release_stopped_turn
         from gateway.session_persistence import authority_persistence
         from persistence.core.errors import AuthorityRefusal, StoreUnavailable
         ref = SessionRef(authority.profile_id, sid)
@@ -727,6 +728,7 @@ class GatewayInboundMixin(
             # Settled meanwhile (stale_generation): there is no claimed turn left to stop.
             with suppress(AuthorityRefusal):
                 await authority.interrupt(actor, ref, handle.execution_generation)
+                release_stopped_turn(authority, ref, handle.execution_generation)
 
     def _hm_in_telegram_grace(self, event: MessageEvent, source: SessionSource, _quick_key: str) -> bool:
         """A Telegram text or voice follow-up inside the post-start grace window (it waits, never interrupts).

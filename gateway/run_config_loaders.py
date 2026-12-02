@@ -442,6 +442,12 @@ class GatewayConfigLoadersMixin:
         from gateway.run import _load_gateway_config
         return is_truthy_value(cfg_get(_load_gateway_config(), "display", "show_reasoning"), default=False)
 
+    @staticmethod
+    def _load_stop_followup_rescue() -> bool:
+        """``display.stop_followup_rescue`` toggle (default on)."""
+        from gateway.run import _load_gateway_config
+        return is_truthy_value(cfg_get(_load_gateway_config(), "display", "stop_followup_rescue"), default=True)
+
     @classmethod
     def _load_busy_input_mode(cls) -> str:
         """Gateway drain-time busy-input behavior from env/config (default ``interrupt``)."""
