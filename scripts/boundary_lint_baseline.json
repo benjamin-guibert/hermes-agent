@@ -319,6 +319,8 @@
     "plugins/platforms/discord/onboarding.py tools.discord_tool._FLAGS_GUILD_MEMBERS": 1,
     "plugins/platforms/discord/onboarding.py tools.discord_tool._FLAGS_MESSAGE_CONTENT": 1,
     "plugins/platforms/discord/onboarding.py tools.discord_tool._discord_request": 1,
+    "plugins/platforms/discord/owner_ping_thread.py gateway.inbound_reply_context.CRON_DELIVERY_PREFIX": 1,
+    "plugins/platforms/discord/owner_ping_thread.py gateway.mirror.mirror_to_session": 1,
     "plugins/platforms/discord/send_targets.py gateway.platforms.send_targets.StandaloneSendPolicy": 1,
     "plugins/platforms/discord/send_targets.py gateway.platforms.send_targets.regex_groups_parser": 1,
     "plugins/platforms/email/adapter.py agent.async_utils.safe_schedule_threadsafe": 1,
