@@ -76,6 +76,8 @@ def describe_active_work_unit(unit: dict, home: Optional[Path] = None) -> str:
         return (f"background delegation {delegation_id}{pid_part}{elapsed_part}"
                 + (f" [{goal}]" if goal else ""))
     session = _single_line(unit.get("session") or "")
+    if kind == "final_delivery":
+        return f"final reply to {session or '?'} being sent{pid_part}{elapsed_part}"
     return f"{kind} run" + (f" {session}" if session else "") + f"{pid_part}{elapsed_part}"
 
 
