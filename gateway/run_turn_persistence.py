@@ -57,6 +57,11 @@ def _acp_launch(runner, source) -> bool:
 
 
 class GatewayTurnPersistenceMixin:
+    if TYPE_CHECKING:  # from run_busy.GatewayBusySessionMixin
+        async def _hand_off_stale_followup(
+            self, turn_ctx: Any, adapter: Any, result: Any, pending_event: Optional[MessageEvent], pending: Optional[str],
+        ) -> tuple[Optional[MessageEvent], Optional[str]]: ...
+
     @staticmethod
     def _is_intentional_silence(agent_result, response) -> bool:
         try:

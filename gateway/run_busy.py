@@ -159,6 +159,38 @@ class GatewayBusySessionMixin:
             pending_event = self._carry_over_event(session_key, source, pending or "")
         self._requeue_event_at_front(session_key, pending_event, adapter)
 
+    async def _hand_off_stale_followup(
+        self: GatewayRunner, turn_ctx: Any, adapter: Any, result: Any, pending_event: Optional[MessageEvent], pending: Optional[str],
+    ) -> tuple[Optional[MessageEvent], Optional[str]]:
+        """A stopped chain never runs the next input itself (``display.stop_followup_rescue``).
+
+        /stop invalidates the turn's generation, but its task can unwind long past the adapter's
+        cancel bound. The follow-up it drains (a leftover /steer, a message queued meanwhile) would run
+        under that stale generation: never promoted, so a later /stop finds nothing, and its answer is
+        discarded as stale. The input goes back through the adapter instead, from a fresh context like
+        any inbound message, and claims the current generation. Re-run, not deliver: it has not run
+        yet, so nothing runs twice. Returns ``(None, None)`` when it handed the follow-up off.
+
+        The generation fence of the drain leaves a queued message to the successor turn, but it drops
+        the stopped turn's leftover /steer: the drain runs again without the adapter queue to take it.
+        """
+        session_key = turn_ctx.session_key
+        if (adapter is None or turn_ctx.run_generation is None
+                or self._is_session_run_current(session_key, turn_ctx.run_generation)
+                or not self._load_stop_followup_rescue()):
+            return pending_event, pending
+        if not (pending_event or pending):
+            pending_event, pending = await self._run_agent_drain_pending(result, None, turn_ctx.source, session_key)
+            if not (pending_event or pending):
+                return None, None
+        event = pending_event or self._carry_over_event(session_key, turn_ctx.source, pending or "")
+        logger.warning(
+            "Handing follow-up for session %s to a new turn — generation %s was stopped before it ran",
+            session_key, turn_ctx.run_generation,
+        )
+        self._retain_background_task(contextvars.Context().run(asyncio.create_task, adapter.handle_message(event)))
+        return None, None
+
     def _carry_over_event(self, session_key: str, source: SessionSource, text: str) -> MessageEvent:
         """A stand-alone event for input the running turn leaves over (a late /steer, interrupt text).
 

@@ -228,6 +228,7 @@ class SessionAuthority:
         self._loop = None
         self._stopping = False
         self._pending_retry_tasks = set()
+        self.stop_signals = {}  # session id -> (generation, Event) a messaging /stop sets (session_ingress)
         # session id -> end_reason of a last-viewer close still waiting for an idle FIFO
         # (gateway/session_viewer_close); a viewer attaching again cancels it.
         self.pending_closes = {}
