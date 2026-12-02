@@ -1157,7 +1157,7 @@ class GatewayStartupMixin:
             logger.log(level, fail_fmt, *fail_args, exc_info=True)
 
     def _recover_process_checkpoints(self, process_registry) -> int:
-        return process_registry.recover_from_checkpoint() + self._recover_secondary_process_checkpoints(
+        return process_registry.recover_from_checkpoint(restore_notices=True) + self._recover_secondary_process_checkpoints(
             process_registry)
 
     def _recover_secondary_process_checkpoints(self, process_registry) -> int:
@@ -1174,7 +1174,7 @@ class GatewayStartupMixin:
                 continue
             try:
                 with _profile_runtime_scope(Path(profile_home)):
-                    recovered += process_registry.recover_from_checkpoint()
+                    recovered += process_registry.recover_from_checkpoint(restore_notices=True)
             except Exception:
                 logger.warning("Process checkpoint recovery for profile %r failed", profile_name, exc_info=True)
         return recovered
