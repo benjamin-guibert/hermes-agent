@@ -6,7 +6,7 @@ docs of config.yaml.
 
 from typing import Any
 from hermes_cli.config_defaults_auxiliary import _aux
-from hermes_cli.config_defaults_carry import DISCORD_CARRY_DEFAULTS
+from hermes_cli.config_defaults_carry import AGENT_CARRY_DEFAULTS, DISCORD_CARRY_DEFAULTS
 from hermes_cli.config_defaults_voice import VOICE_DEFAULTS
 
 #: Image every container terminal backend (docker/modal/daytona, the singularity plugin) uses unless the
@@ -99,6 +99,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # TimeoutStopSec or risk SIGKILL mid-cleanup; for /restart prefer restart_after_turn_timeout
         # so turns finish BEFORE stop().
         "restart_drain_timeout": 0,
+        **AGENT_CARRY_DEFAULTS,
         # Floor under the stop()/drain wait (seconds) for cron jobs and api_server runs. Interrupted
         # chat turns resume on the next message, but an interrupted cron run is recorded as a
         # permanent failure and an interrupted /v1 run fails its waiting caller, so neither may
