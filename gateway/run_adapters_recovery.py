@@ -601,6 +601,8 @@ class GatewaySecondaryReconnectMixin:
                             # during the awaits below must queue a new reconnect, not find this one (#166987).
                             self._release_secondary_reconnect_slot(profile_name, platform, current_task)
                             hand_over_held_inbound(predecessor, adapter)
+                            from gateway.session_lost_chat_turn import redrive_adapter_pauses
+                            redrive_adapter_pauses(self, platform)
                             self._sync_voice_mode_state_to_adapter(adapter)
                             logger.info("✓ %s reconnected (profile: %s)", platform.value, profile_name)
                             await self._redeliver_failed_obligations_for_platform(
