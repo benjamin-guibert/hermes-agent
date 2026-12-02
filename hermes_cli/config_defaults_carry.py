@@ -14,4 +14,5 @@ AGENT_CARRY_DEFAULTS: dict[str, Any] = {
 DISCORD_CARRY_DEFAULTS: dict[str, Any] = {
     "skip_status_in_archived_threads": True,  # status notices never reopen an archived thread
     "stop_replay": True,  # replay what a planned stop refused/dropped; skipped if the stop is >30 min old
+    "reconnect_hold_inbound": True,  # inbound reaching the adapter a reconnect retired waits for its replacement
 }

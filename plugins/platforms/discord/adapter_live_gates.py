@@ -12,6 +12,7 @@ import re
 from typing import Any, Callable
 
 from gateway.platforms._shared import bridge_owns_env, mark_live_gate_baseline, refresh_live_gate_extra
+from plugins.platforms.discord.adapter_reconnect_hold import DiscordReconnectHoldMixin
 
 _PASTED_USER_ENTRY = re.compile(r"<@!?([0-9]+)>|[Uu][Ss][Ee][Rr]:([0-9]+)")
 
@@ -23,7 +24,9 @@ _LIVE_GATE_EXTRA_KEYS = (
 )
 
 
-class DiscordLiveGatesMixin:
+# DiscordReconnectHoldMixin rides here (carry patch): the DiscordAdapter bases line belongs to the
+# bot-tag carry patch. Its handle_message runs before the stop replay's (DiscordRecoveryMixin).
+class DiscordLiveGatesMixin(DiscordReconnectHoldMixin):
     _gate_raw: Callable[..., Any]
     _gate_csv_set: Callable[[Any], set]
     _snapshot_gate_env: Callable[[], None]
