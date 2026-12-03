@@ -1493,8 +1493,8 @@ DEFAULT_CONFIG = {
         "skip_status_in_archived_threads": True,  # status notices never reopen an archived thread
         "redirect_archived_thread_messages": True,  # send closed-thread messages to their parent
         "owner_ping_thread": True,  # a top-level post that mentions the owner opens its own thread
-        # Bot authors must type @thisbot to trigger a reply; Discord reply pings alone do not count.
-        # Set False only for trusted legacy relays. Humans are unaffected.
+        "owner_thread_channels": "",  # channel IDs whose threads the opening bot answers without mention
+        # Bot authors must type @thisbot (a reply ping alone does not count; humans unaffected); False only for trusted relays.
         "bots_require_inline_mention": True,
         # Prepend recent channel scrollback when triggered (recovers messages gated out by
         # require_mention); limit = max messages scanned.

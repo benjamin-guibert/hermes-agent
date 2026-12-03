@@ -17,7 +17,7 @@ from plugins.platforms.discord.adapter_reconnect_hold import DiscordReconnectHol
 # extra never disagree about which config they came from.
 _LIVE_GATE_EXTRA_KEYS = (
     "allow_from", "allowed_users", "allowed_roles", "allowed_channels", "ignored_channels",
-    "no_thread_channels", "free_response_channels", "allow_all_users", "allow_bots",
+    "no_thread_channels", "free_response_channels", "owner_thread_channels", "allow_all_users", "allow_bots",
 )
 
 

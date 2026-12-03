@@ -557,7 +557,7 @@ _GATE_ENV_KEYS = (
     "DISCORD_ALLOWED_USERS", "DISCORD_ALLOWED_ROLES", "DISCORD_ALLOWED_CHANNELS",
     "DISCORD_IGNORED_CHANNELS", "DISCORD_NO_THREAD_CHANNELS", "DISCORD_FREE_RESPONSE_CHANNELS",
     "DISCORD_MISSED_MESSAGE_BACKFILL_CHANNELS", "DISCORD_ALLOW_ALL_USERS", "DISCORD_ALLOW_BOTS",
-    "GATEWAY_ALLOW_ALL_USERS", "GATEWAY_ALLOWED_USERS",
+    "GATEWAY_ALLOW_ALL_USERS", "GATEWAY_ALLOWED_USERS", "DISCORD_OWNER_THREAD_CHANNELS",
 )
 
 
@@ -1187,6 +1187,7 @@ from plugins.platforms.discord.adapter_voice_info import DiscordVoiceInfoMixin
 from plugins.platforms.discord.adapter_reactions import DiscordReactionsMixin
 from plugins.platforms.discord.adapter_vault_code import DiscordVaultCodeMixin, build_vault_code_view
 from plugins.platforms.discord.adapter_bot_tag import BotTagWindow, DiscordBotTagMixin
+from plugins.platforms.discord.adapter_owner_thread import owner_thread_gate
 from plugins.platforms.discord.owner_ping_thread import CONTINUATION_KEY as _OWNER_PING_CONTINUATION, adopt_thread as adopt_owner_ping_thread, open_live_thread as open_owner_ping_thread, open_rest_thread as open_rest_owner_ping_thread, yaml_extra as owner_ping_extra
 
 
@@ -1689,6 +1690,9 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
                 return False, False
             role_authorized = bool(getattr(self, "_allowed_role_ids", set()))
         raw_self_mention = self._self_is_explicitly_mentioned(message)
+        owner_gate = owner_thread_gate(self, message)
+        if owner_gate == "mention" and not raw_self_mention:
+            return False, False
         if not isinstance(message.channel, discord.DMChannel) and (
             message.mentions or raw_self_mention
         ):
@@ -1706,7 +1710,7 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
                 # without this a third-party mention in a bot thread is dropped here even though
                 # the same message with no mention at all is admitted. ``thread_require_mention``
                 # still gates multi-bot threads, inside _in_bot_thread().
-                if not self._in_bot_thread(message):
+                if owner_gate != "free" and not self._in_bot_thread(message):
                     parent_id = None
                     if hasattr(message.channel, "parent_id") and message.channel.parent_id:
                         parent_id = str(message.channel.parent_id)
@@ -2555,6 +2559,7 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
             free_channels = self._discord_free_response_channels()
             if (
                 self._discord_require_mention()
+                and owner_thread_gate(self, message) != "free"
                 and "*" not in free_channels
                 and not (channel_keys & free_channels)
                 and not self._in_bot_thread(message)
@@ -5971,17 +5976,18 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
                 logger.debug("[%s] Ignoring message in ignored channel: %s", self.name, channel_keys)
                 return False
             free_channels = self._discord_free_response_channels()
-            require_mention = self._discord_require_mention()
+            owner_gate = owner_thread_gate(self, message)  # project thread: the bot that opened it answers
+            require_mention = self._discord_require_mention() or owner_gate == "mention"
             # Voice-linked text channel is free-response while voice is active (exact channel only).
             voice_linked_ids = {str(ch_id) for ch_id in self._voice_text_channels.values()}
             current_channel_id = str(message.channel.id)
             is_voice_linked_channel = current_channel_id in voice_linked_ids
-            is_free_channel = (
+            is_free_channel = owner_gate != "mention" and (
                 "*" in free_channels
                 or bool(channel_keys & free_channels)
                 or is_voice_linked_channel
             )
-            in_bot_thread = self._in_bot_thread(message)
+            in_bot_thread = owner_gate == "free" or (owner_gate is None and self._in_bot_thread(message))
             if require_mention and not is_free_channel and not in_bot_thread:
                 if (
                     not self._self_is_explicitly_mentioned(message)
@@ -6996,6 +7002,7 @@ def _apply_yaml_config(yaml_cfg: dict, discord_cfg: dict) -> dict | None:
         seeded_extra["approval_mentions"] = approval_mentions_cfg
         _env_default("DISCORD_APPROVAL_MENTIONS", str(approval_mentions_cfg).lower())
     _gate("free_response_channels", "DISCORD_FREE_RESPONSE_CHANNELS", from_platform_extra=False)
+    _gate("owner_thread_channels", "DISCORD_OWNER_THREAD_CHANNELS", from_platform_extra=False)
     for key, env_key in (
         ("auto_thread", "DISCORD_AUTO_THREAD"),
         ("free_response_auto_thread", "DISCORD_FREE_RESPONSE_AUTO_THREAD"),
