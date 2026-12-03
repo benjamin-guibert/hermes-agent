@@ -1346,6 +1346,22 @@ gateway in the middle of its drain. launchd caps its stop timeout at 60 s, so on
 is limited to what fits inside that.
 :::
 
+### Replies after a platform reconcile
+
+When the gateway rebuilds one platform adapter without a full restart (a platform reconcile, for
+example after a change to that platform's settings), it waits `restart_drain_timeout` seconds for the
+running turns of the old adapter. A turn that is still running continues; its reply then goes
+through the new adapter of the same platform and profile, once, with a WARNING
+`Final reply handed to the replacement adapter` in `gateway.log`. If no new adapter is live within
+120 seconds after the reply is ready, or the send fails, the gateway logs an ERROR
+`Final reply not delivered` and keeps the reply in the delivery ledger: the next reconnect of that
+platform, or the next gateway start, sends it.
+
+```yaml
+agent:
+  reconcile_reply_handover: true    # default; false logs the lost reply but does not send it
+```
+
 ## Session Stall Watchdog
 
 The gateway runs a notify-only stall watchdog (`agent.session_stall_timeout`, default `300` seconds, `0` = disabled). When a busy session has a **pending inbound follow-up** and the agent's shared activity clock has been idle for at least this long, the gateway logs a WARNING and sends the user a one-shot notification:
