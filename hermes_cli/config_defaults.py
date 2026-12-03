@@ -1492,8 +1492,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "free_response_auto_thread": False,  # opt in to threads in free-response channels (env: DISCORD_FREE_RESPONSE_AUTO_THREAD)
         "thread_require_mention": False,  # require @mention in threads too (multi-bot threads)
         **DISCORD_CARRY_DEFAULTS,
-        # Bot authors must type @thisbot to trigger a reply; Discord reply pings alone do not count.
-        # Set False only for trusted legacy relays. Humans are unaffected.
+        # Bot authors must type @thisbot (a reply ping alone does not count; humans unaffected); False only for trusted relays.
         "bots_require_inline_mention": True,
         # Prepend recent channel scrollback when triggered (recovers messages gated out by
         # require_mention); limit = max messages scanned.
