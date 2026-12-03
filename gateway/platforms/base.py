@@ -26,6 +26,7 @@ from gateway.platforms.base_kanban_media import _kanban_attachment_roots, _kanba
 from gateway.runtime_footer import footer_onto_photo_caption, send_footer_unless_captioned
 from gateway.platforms.session_model import _SessionModelSettingsMixin
 from utils import normalize_proxy_url, unlink_files_older_than
+from gateway.platforms.base_post_delivery import _split_post_delivery_entry, reply_owed_elsewhere
 from agent.file_safety import is_project_env_basename
 from agent.i18n import t
 from agent.retry_utils import jittered_backoff
@@ -1759,12 +1760,6 @@ def resolve_channel_skills(
                     nm for name in skills if isinstance(name, str) and (nm := name.strip()))
                 return list(seen) or None
     return None
-
-
-def _split_post_delivery_entry(entry: Any) -> tuple[Optional[int], Any]:
-    """``(generation, callback)`` from a post-delivery slot; legacy bare callbacks have no
-    generation."""
-    return entry if isinstance(entry, tuple) and len(entry) == 2 else (None, entry)
 
 
 def _lazy_attr(obj: Any, name: str, factory: Callable[[], Any]) -> Any:
@@ -4357,7 +4352,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
         _typing_metadata = typing_metadata_for_turn(  # fixed now: a later inbound must not move it
             self, event.source.chat_id, _reply_anchor_for_event(event), _thread_metadata)
         typing_task = self._start_typing_refresh(event, interrupt_event, _typing_metadata)
-        generation = None
+        generation = response = None
         try:
             await self._run_processing_hook("on_processing_start", event)
             event._turn_marker_handoff = self.gateway_runner is not None  # it can release the marker
@@ -4439,6 +4434,8 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
                 return  # Drain task owns the session now.
         except asyncio.CancelledError:
             expected = asyncio.current_task() in self._expected_cancelled_tasks
+            from gateway.reply_handover import hand_over_cancelled_reply  # it imports this package
+            hand_over_cancelled_reply(self, event, session_key, response)  # a reply its send never took
             await self._run_processing_hook(
                 "on_processing_complete", event,
                 ProcessingOutcome.CANCELLED if expected else ProcessingOutcome.FAILURE)
@@ -4455,7 +4452,8 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
             event._turn_marker_handoff = False  # a later run of this object clears its own marker
             # Stop typing BEFORE the post-delivery callback: a stuck callback must not keep it alive.
             await self._stop_typing_refresh(event.source.chat_id, typing_task, metadata=_typing_metadata, event=event)
-            await self._fire_post_delivery_callback(session_key, getattr(interrupt_event, "_hermes_run_generation", None) if generation is None else generation)
+            if not reply_owed_elsewhere(event):  # cancelled mid-turn: the reply hand-over runs them after its send
+                await self._fire_post_delivery_callback(session_key, getattr(interrupt_event, "_hermes_run_generation", None) if generation is None else generation)
             # Callback work or a late refresh may have recreated typing — one final bounded stop.
             await self._stop_typing_refresh(event.source.chat_id, None, metadata=_typing_metadata, stop_attempts=1, event=event)
             # Flush any timer that missed the in-band drain, then reconcile ownership.

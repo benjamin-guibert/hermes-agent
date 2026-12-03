@@ -93,11 +93,11 @@ DEFAULT_CONFIG = {
             "max_evictions_per_pass": 16,
             "protect_recent": 8,
         },
-        # Force-interrupt budget (seconds) once gateway stop()/drain has begun (SIGTERM, and the
-        # final phase of in-band restart). 0 = interrupt immediately. Keep under systemd
-        # TimeoutStopSec or risk SIGKILL mid-cleanup; for /restart prefer restart_after_turn_timeout
-        # so turns finish BEFORE stop().
+        # Force-interrupt budget (seconds) once gateway stop()/drain has begun (SIGTERM, and the final phase of
+        # in-band restart). 0 = interrupt immediately. Keep under systemd TimeoutStopSec or risk SIGKILL
+        # mid-cleanup; for /restart prefer restart_after_turn_timeout so turns finish BEFORE stop().
         "restart_drain_timeout": 0,
+        "reconcile_reply_handover": True,
         # Floor under the stop()/drain wait (seconds) for cron jobs and api_server runs. Interrupted
         # chat turns resume on the next message, but an interrupted cron run is recorded as a
         # permanent failure and an interrupted /v1 run fails its waiting caller, so neither may

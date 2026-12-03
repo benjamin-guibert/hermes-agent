@@ -109,8 +109,19 @@ async def admit_message(authority, event):
         return None if status == 'terminal' else pause_notice(authority, receipt.ref, 'unknown_execution')
     if accepted is not None and not accepted.done():
         accepted.set_result(None)
+    orphaned = False
     try:
         return await asyncio.shield(waiter)
+    except asyncio.CancelledError:
+        if not waiter.done():
+            # The adapter task was torn down while the turn runs on (a platform reconcile retired
+            # it): the drain hands the reply over instead of resolving a waiter nobody awaits.
+            from gateway.reply_handover import note_orphaned_waiter  # it imports this module
+            orphaned = True
+            session = authority.sessions.get(receipt.ref.session_id)
+            note_orphaned_waiter(authority, receipt.admission_id, event,
+                                 session.route if session is not None else receipt.ref.session_id, waiter)
+        raise
     except AuthorityRefusal as exc:
         row = admissions.get(admission_id=receipt.admission_id)
         if row is not None and row.status == 'terminal':
@@ -121,7 +132,7 @@ async def admit_message(authority, event):
             note_busy_parked(event)  # still queued (saved): answered after the pause, not dropped
         return pause_notice(authority, receipt.ref, exc.reason)
     finally:
-        if adopters.get(receipt.admission_id) is event:
+        if not orphaned and adopters.get(receipt.admission_id) is event:
             del adopters[receipt.admission_id]
 
 

@@ -20,6 +20,7 @@ from gateway.session_contract import (
     SubscriptionSnapshot,
 )
 from gateway.run_inbound_reaped import evict_reaped_agent_off_loop
+from gateway.reply_handover import hand_over_orphaned_reply, take_orphan
 from gateway.session_events import SessionEvents
 from gateway.session_pending_controls import PendingControls
 from gateway.session_persistence import authority_persistence
@@ -1507,6 +1508,9 @@ class SessionAuthority:
         waiter = self.waiters.pop(admission_id, None)
         if waiter is None or waiter.done():
             return
+        orphan = take_orphan(self, admission_id)
+        if orphan is not None:  # its adapter task was cancelled: no one awaits this waiter
+            hand_over_orphaned_reply(self, orphan, admission_id, response)
         waiter.set_result(response)
         if released is not None and not (self.runner._draining or self.retiring):
             with contextlib.suppress(TimeoutError):
