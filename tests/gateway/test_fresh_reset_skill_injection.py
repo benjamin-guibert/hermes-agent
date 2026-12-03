@@ -92,10 +92,13 @@ class TestVanillaBehaviorUnaffected:
     def test_ongoing_session_not_flagged_as_new(self, tmp_path):
         store = _make_store(tmp_path)
         source = _make_source()
-        store.get_or_create_session(source)
+        # A new route's first turn is new even after a second lookup (native admission, then
+        # the turn) bumps updated_at; the turn consumes the flag as ``_hmwa_open_session`` does.
+        first = store.get_or_create_session(source)
+        assert _is_new_session(store.get_or_create_session(source)) is True
+        first.is_fresh_reset = False
 
-        # Second message on the same session — updated_at bumps,
-        # is_fresh_reset was never set
+        # Second message on the same session — updated_at bumps, no first-turn flag left
         entry = store.get_or_create_session(source)
         assert entry.is_fresh_reset is False
         assert _is_new_session(entry) is False
