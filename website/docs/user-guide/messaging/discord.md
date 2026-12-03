@@ -320,6 +320,7 @@ Discord behavior is controlled through two files: **`~/.hermes/.env`** for crede
 | `DISCORD_REQUIRE_MENTION` | No | `true` | When `true`, the bot only responds in server channels when `@mentioned`. Set to `false` to respond to all messages in every channel. |
 | `DISCORD_THREAD_REQUIRE_MENTION` | No | `false` | When `true`, the in-thread mention shortcut is disabled — threads are gated the same as channels, requiring `@mention` even after the bot has already participated. Use this when multiple bots share a thread and you want each to fire only on explicit `@mention`. |
 | `DISCORD_FREE_RESPONSE_CHANNELS` | No | — | Comma-separated channel IDs where the bot responds without requiring an `@mention`, even when `DISCORD_REQUIRE_MENTION` is `true`. |
+| `DISCORD_OWNER_THREAD_CHANNELS` | No | — | Comma-separated channel IDs. In a thread under one of them, the bot that opened the thread answers a person without `@mention`; a thread another bot opened needs an `@mention`. See [`discord.owner_thread_channels`](#discordowner_thread_channels). |
 | `DISCORD_IGNORE_NO_MENTION` | No | `true` | When `true`, the bot stays silent if a message `@mentions` other users but does **not** mention the bot. Prevents the bot from jumping into conversations directed at other people. Only applies in server channels, not DMs. |
 | `DISCORD_AUTO_THREAD` | No | `true` | When `true`, automatically creates a new thread for every `@mention` in a text channel, so each conversation is isolated (similar to Slack behavior). Messages already inside threads or DMs are unaffected. |
 | `DISCORD_FREE_RESPONSE_AUTO_THREAD` | No | `false` | When `true`, free-response channels (listed in `DISCORD_FREE_RESPONSE_CHANNELS`) also auto-create a thread for each top-level message, while staying mention-free. Default `false` preserves the lightweight inline-chat behavior. Requires `DISCORD_AUTO_THREAD=true`; `DISCORD_NO_THREAD_CHANNELS` still wins, and voice-linked channels always ignore it. |
@@ -384,6 +385,7 @@ discord:
   skip_status_in_archived_threads: true  # Status notices never reopen an archived thread
   redirect_archived_thread_messages: true  # Send closed-thread messages to the parent channel
   owner_ping_thread: true         # A top-level post that mentions an allowed user opens its own thread
+  owner_thread_channels: []       # Channel IDs whose threads only the bot that opened them answers unmentioned
   ignored_channels: []            # Channel IDs where bot never responds
   no_thread_channels: []          # Channel IDs where bot responds without threading
   history_backfill: true          # Prepend recent channel scrollback on mention (default: true)
@@ -543,6 +545,28 @@ No thread opens for a message sent to a thread or a DM, a message that mentions
 only bots, or a send that failed. If Discord refuses the thread (permissions,
 rate limit), Hermes logs one warning and the message stays delivered. Set it to
 `false` to keep top-level posts without a thread.
+
+#### `discord.owner_thread_channels`
+
+**Type:** string or list — **Default:** `""` (off) — **Env:** `DISCORD_OWNER_THREAD_CHANNELS`
+
+Channel IDs for servers where several bots share a channel and people talk
+there without mentions. In a thread whose parent channel is in this list, the
+bot that opened the thread decides who answers a person's message:
+
+- The thread was opened by this bot (for example its auto-thread): the bot
+  answers with no @mention, also when `thread_require_mention` is `true` and
+  after a restart.
+- The thread was opened by another bot: this bot answers only when the message
+  @mentions it. A match of the parent channel in `free_response_channels` does
+  not apply in that thread.
+- The opener is not in the bot's member or user cache (common after a restart
+  when the Server Members intent is off): this bot answers only when the
+  message @mentions it, unless the author opened the thread.
+
+All other messages use the usual gates: top-level messages in the channel,
+threads that a person opened, messages from bots and webhooks, and threads
+under other channels. An empty list turns the rule off.
 
 #### `discord.ignored_channels`
 
