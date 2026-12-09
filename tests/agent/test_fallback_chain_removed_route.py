@@ -12,6 +12,7 @@ Driven through real ``run_conversation`` turns against a loopback provider that 
 request's model: no real provider is called.
 """
 
+import contextlib
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -60,15 +61,23 @@ class _Provider(BaseHTTPRequestHandler):
         self._send(200, "text/event-stream", data)
 
 
-@pytest.fixture
-def provider():
+@contextlib.contextmanager
+def serve_loopback_provider():
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Provider)
     server.calls, server.status, server.on_request = [], {}, None
     server.url = f"http://127.0.0.1:{server.server_port}/v1"
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield server
-    server.shutdown()
-    server.server_close()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.fixture
+def provider():
+    with serve_loopback_provider() as server:
+        yield server
 
 
 def _entry(server, model):
