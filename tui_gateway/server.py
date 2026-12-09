@@ -1593,6 +1593,7 @@ class _RuntimeFallbackResolution(NamedTuple):
     runtime: dict
     selected_model: str | None
     used_fallback: bool
+    entry: dict | None = None  # the chain entry picked; ``init_fallback_left_chain`` checks it per turn
 
 
 

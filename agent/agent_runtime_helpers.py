@@ -945,8 +945,8 @@ def _primary_quota_reopened_early(agent, primary_provider, primary_model, matche
 
 
 def restore_primary_runtime(agent) -> bool:
-    """Restore the primary runtime at the start of a new turn so fallback stays turn-scoped
-    (long-lived CLI agents and the gateway's cached agents)."""
+    """Restore the primary runtime at a new turn's start so fallback stays turn-scoped (long-lived CLI and
+    gateway agents). No gate holds a fallback the chain no longer lists (``fallback_left_chain``)."""
     if not agent._fallback_activated:
         # Reset the index even without activation: a failed _try_activate_fallback() can strand
         # _fallback_index past the chain end and silently block future fallbacks (#20465).
@@ -957,14 +957,13 @@ def restore_primary_runtime(agent) -> bool:
     rt = agent._primary_runtime
     primary_provider = str((rt or {}).get("provider") or "").strip().lower()
     primary_model = str((rt or {}).get("model") or "").strip()
-    from agent.fallback_cooldown import _is_entitlement_rejected
+    from agent.fallback_cooldown import _is_entitlement_rejected, fallback_left_chain
     from hermes_cli.chat_catalog import is_known_non_chat_model
-    if primary_model and (
+    if (gates := not fallback_left_chain(agent)) and primary_model and (
         _is_entitlement_rejected(agent, primary_provider, primary_model)
         or is_known_non_chat_model(primary_model)
     ):
-        # Unentitled (#106475) or already known non-chat: restoring would announce a recovery
-        # that was never verified and re-fail every turn. Stay on the fallback.
+        # Unentitled (#106475) or known non-chat: a restore would announce an unverified recovery, re-fail each turn.
         return False
     primary_runtime_base_url = str((rt or {}).get("base_url") or "")
 
@@ -978,12 +977,12 @@ def restore_primary_runtime(agent) -> bool:
         return loaded if loaded is not None and _matches_primary(loaded) else None
     if _primary_quota_reopened_early(agent, primary_provider, primary_model, _matches_primary, _load_primary_pool, primary_runtime_base_url or None):
         agent._rate_limited_until = 0
-    if getattr(agent, "_rate_limited_until", 0) > hermes_time.deadline_clock():
+    if gates and getattr(agent, "_rate_limited_until", 0) > hermes_time.deadline_clock():
         return False  # primary still in rate-limit cooldown, stay on fallback
     blocked, prefetched_pool, prefetched = _primary_reset_gate_blocks(
         agent, rt, primary_provider, primary_runtime_base_url, _matches_primary, _load_primary_pool
     )
-    if blocked:
+    if blocked and gates:
         return False
     agent._restore_wait_logged = False
     fallback_route = getattr(agent, "_provider_fallback_route", None)
@@ -997,15 +996,16 @@ def restore_primary_runtime(agent) -> bool:
             agent, rt, primary_provider, primary_model, _matches_primary, _load_primary_pool, prefetched_pool, prefetched,
         )
         logger.info("Primary runtime restored for new turn: %s (%s)", agent.model, agent.provider)
-        agent._provider_fallback_active = False
-        agent._provider_fallback_route = None
+        agent._provider_fallback_active, agent._provider_fallback_route = False, None
         if provider_fallback_active:
             from agent.fallback_notice import announce_primary_restored
             announce_primary_restored(agent, previous_model, previous_provider)
         return True
     except Exception as e:
         logger.warning("Failed to restore primary runtime: %s", e)
-        return False
+        if gates:
+            return False
+        raise  # the removed fallback must not serve this turn: fail it visibly
 
 
 # Transient transport failures worth one more attempt with a rebuilt client / connection pool.
@@ -1865,7 +1865,7 @@ def _finish_switch(agent, new_provider, old_norm, new_norm) -> None:
     """Post-switch bookkeeping: fallback reset/prune, request_overrides, billing route."""
     agent._fallback_activated = False
     agent._provider_fallback_active = False
-    agent._provider_fallback_route = agent._explicit_route_api_key = None
+    agent._provider_fallback_route = agent._explicit_route_api_key = agent._init_fallback_entry = None
     agent._fallback_index = 0
     agent._credential_pool_revert_id = None
     # On a deliberate provider swap, prune fallback entries targeting the OLD or NEW primary;
