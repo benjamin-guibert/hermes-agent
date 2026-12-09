@@ -75,7 +75,8 @@ def walk_init_fallback_chain(agent, fallback_model) -> InitFallbackPick:
             logger.debug("Init-time fallback entry %s resolved no usable credentials", fb_provider)
             refused.append((fb_provider, "no usable credentials"))
             continue
-        agent._fallback_activated = True
+        # Remember the pick: a chain edit that drops it rebuilds the cached agent (``init_fallback_left_chain``).
+        agent._fallback_activated, agent._init_fallback_entry = True, fb
         if fb_provider.strip().lower() == "moa":
             # The chokepoint handed back the preset's aggregator client, which only proves the
             # preset resolves and its aggregator has credentials. A MoA entry means the preset
