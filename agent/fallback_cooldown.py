@@ -1,5 +1,5 @@
 """Primary rate-limit cooldown arming, per-session model rejection markers and the configured-chain
-check on an active fallback, shared by the fallback walk (chat_completion_helpers),
+checks on an active or init-time fallback, shared by the fallback walk (chat_completion_helpers),
 restore_primary_runtime (agent_runtime_helpers) and the per-turn chain refresh (gateway)."""
 import logging
 import math
@@ -174,7 +174,19 @@ def fallback_left_chain(agent, chain: list | None = None) -> bool:
     entry = getattr(agent, "_explicit_route_entry", None)
     if not isinstance(entry, dict):
         return False
+    return not _listed(entry, getattr(agent, "_fallback_chain", None) if chain is None else chain)
+
+
+def init_fallback_left_chain(agent, chain: list | None) -> bool:
+    """True when ``agent`` was built on a fallback entry (its primary had no usable credentials at
+    construction) and ``chain`` no longer lists that entry. The primary snapshot is that entry, so
+    no turn-start restore can retry the primary: only a rebuild from the current config can. An
+    explicit ``/model`` switch drops the pick, so a session's own selection never matches."""
+    entry = getattr(agent, "_init_fallback_entry", None)
+    return isinstance(entry, dict) and not _listed(entry, chain)
+
+
+def _listed(entry: dict, chain: list | None) -> bool:
     from agent.chat_completion_helpers import _fallback_entry_key
     key = _fallback_entry_key(entry)
-    listed = getattr(agent, "_fallback_chain", None) if chain is None else chain
-    return all(_fallback_entry_key(e) != key for e in listed or () if isinstance(e, dict))
+    return any(_fallback_entry_key(e) == key for e in chain or () if isinstance(e, dict))
