@@ -67,9 +67,7 @@ def test_fallback_config_refresh_respects_cooldown_until_its_real_deadline(monke
         )
         agent._unavailable_fallback_keys.add(unavailable)
 
-        # The active entry stays listed: a chain that drops it is refreshed at once
-        # (tests/agent/test_fallback_chain_removed_route.py).
-        edited = [live[0], {**live[0], "model": "gpt-4o"}]
+        edited = [{**live[0], "model": "gpt-4o"}]
         config["fallback_providers"] = edited
         atomic_config_write(config_path, config)
 

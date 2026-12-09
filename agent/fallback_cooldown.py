@@ -1,6 +1,5 @@
-"""Primary rate-limit cooldown arming, per-session model rejection markers and the configured-chain
-checks on an active or init-time fallback, shared by the fallback walk (chat_completion_helpers),
-restore_primary_runtime (agent_runtime_helpers) and the per-turn chain refresh (gateway)."""
+"""Primary rate-limit cooldown arming and per-session model rejection markers, shared by the
+fallback walk (chat_completion_helpers) and restore_primary_runtime (agent_runtime_helpers)."""
 import logging
 import math
 import time
@@ -160,33 +159,3 @@ def _is_entitlement_rejected(agent, provider: str, model: str) -> bool:
         return True
     from hermes_cli.model_normalize import normalize_model_for_provider
     return (provider, normalize_model_for_provider(model, provider)) in rejected
-
-
-def fallback_left_chain(agent, chain: list | None = None) -> bool:
-    """True when a provider fallback serves ``agent`` from an entry that ``chain`` (default: the
-    agent's own ``_fallback_chain``) no longer lists: the operator removed it from
-    ``fallback_providers``. The restore gates (rate-limit cooldown, entitlement rejection, quota
-    reset) hold only a fallback the chain still lists; a removed one gives the next turn back to the
-    primary, whose failure walks the configured chain. ``/model`` switches, ``--once`` restores and
-    the voice route carry no provider-fallback provenance and never match."""
-    if not (getattr(agent, "_fallback_activated", False) and getattr(agent, "_provider_fallback_active", False)):
-        return False
-    entry = getattr(agent, "_explicit_route_entry", None)
-    if not isinstance(entry, dict):
-        return False
-    return not _listed(entry, getattr(agent, "_fallback_chain", None) if chain is None else chain)
-
-
-def init_fallback_left_chain(agent, chain: list | None) -> bool:
-    """True when ``agent`` was built on a fallback entry (its primary had no usable credentials at
-    construction) and ``chain`` no longer lists that entry. The primary snapshot is that entry, so
-    no turn-start restore can retry the primary: only a rebuild from the current config can. An
-    explicit ``/model`` switch drops the pick, so a session's own selection never matches."""
-    entry = getattr(agent, "_init_fallback_entry", None)
-    return isinstance(entry, dict) and not _listed(entry, chain)
-
-
-def _listed(entry: dict, chain: list | None) -> bool:
-    from agent.chat_completion_helpers import _fallback_entry_key
-    key = _fallback_entry_key(entry)
-    return any(_fallback_entry_key(e) == key for e in chain or () if isinstance(e, dict))

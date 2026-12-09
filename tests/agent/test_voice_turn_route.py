@@ -65,28 +65,6 @@ def test_voice_turn_routes_then_restores(tmp_path, monkeypatch, voice_window_ok)
         assert agent._fallback_activated is False
 
 
-def test_voice_turn_gives_back_the_main_routes_explicit_entry(tmp_path, monkeypatch):
-    """The voice bind sets its own explicit route entry and key; the main route gets its own back.
-    A fallback's entry identifies it to the chain refresh and re-reads its rotated ``key_env``."""
-    with FakeLLMServer([Text("main one")]) as main, FakeLLMServer([Text("voice reply")]) as voice:
-        home = write_hermes_home(tmp_path / ".hermes", main.base_url, extra_config=(
-            "auxiliary:\n  voice_chat:\n    provider: custom\n"
-            f"    base_url: {voice.base_url}\n    model: voice-model\n    api_key: sk-fake-voice\n"
-        ))
-        monkeypatch.setenv("HERMES_HOME", str(home))
-        agent = _agent(home, main.base_url)
-        first = agent.run_conversation("typed question")
-        entry = {"provider": "custom", "model": "fake-model", "base_url": main.base_url, "api_key": "sk-fake-e2e"}
-        agent._explicit_route_entry, agent._explicit_route_api_key = entry, "sk-fake-e2e"
-
-        agent._voice_turn_pending = True
-        spoken = agent.run_conversation("spoken question", conversation_history=first["messages"])
-
-        assert spoken["model"] == "voice-model"
-        assert agent._explicit_route_entry is entry
-        assert agent._explicit_route_api_key == "sk-fake-e2e"
-
-
 @pytest.mark.parametrize("model,api_mode,expected", [
     ("gpt-6-astra", "codex_responses", "low"),        # Responses ladder has no "none"
     ("claude-opus-5-5", "anthropic_messages", "low"),  # mandatory thinking

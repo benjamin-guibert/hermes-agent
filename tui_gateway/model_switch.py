@@ -20,9 +20,7 @@ def _snapshot_agent_model_runtime(agent) -> dict:
     from agent.route_verdicts import primary_runtime_for_restore
     return {**{k: getattr(agent, k, "") for k in _RUNTIME_KEYS},
             "reasoning_config": copy.deepcopy(getattr(agent, "reasoning_config", None)),
-            "primary_runtime": primary_runtime_for_restore(agent),
-            # switch_model clears the construction-time fallback pick; the restore puts it back.
-            "init_fallback_entry": copy.deepcopy(getattr(agent, "_init_fallback_entry", None))}
+            "primary_runtime": primary_runtime_for_restore(agent)}
 
 
 def _restore_agent_model_runtime(agent, snapshot: dict | None) -> None:
@@ -42,7 +40,6 @@ def _restore_agent_model_runtime(agent, snapshot: dict | None) -> None:
             if agent._restore_primary_runtime():
                 if "reasoning_config" in snapshot:
                     agent.reasoning_config = snapshot["reasoning_config"]
-                agent._init_fallback_entry = copy.deepcopy(snapshot.get("init_fallback_entry"))
                 return
         except Exception:
             logger.debug("TUI one-turn model restore via primary runtime failed", exc_info=True)
@@ -58,7 +55,6 @@ def _restore_agent_model_runtime(agent, snapshot: dict | None) -> None:
             restore_primary_route_verdicts(agent, copy.deepcopy(primary))
         if "reasoning_config" in snapshot:
             agent.reasoning_config = snapshot["reasoning_config"]
-        agent._init_fallback_entry = copy.deepcopy(snapshot.get("init_fallback_entry"))
 
 
 def _profile_runtime_scope_tokens(profile_home, *, hydrate_secrets: bool = True):
