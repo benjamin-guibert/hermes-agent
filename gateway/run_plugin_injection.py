@@ -15,12 +15,16 @@ import contextvars
 import logging
 import weakref
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Optional
 
 from gateway.config import Platform
 from gateway.delivery import prime_revived_egress
 from gateway.platforms.event import MessageEvent, MessageType
 from gateway.session import SessionSource
+from hermes_cli.plugins_injection import InjectionResult
+
+if TYPE_CHECKING:
+    from gateway.run import GatewayRunner
 
 logger = logging.getLogger("gateway.run")
 
@@ -155,6 +159,7 @@ class GatewayPluginInjectionMixin:
         self, *, content: str, plugin_id: str, session_key: Optional[str] = None,
         origin: Optional[Mapping[str, Any]] = None, plugin_home: Optional[Path] = None,
         keyless: bool = False, calling_session_key: str = "",
+        on_result: Callable[[bool], None] | None = None,
     ) -> bool:
         """Schedule a plugin-triggered turn on the live gateway loop (thread-safe).
 
@@ -163,27 +168,36 @@ class GatewayPluginInjectionMixin:
         (neither given) picks the target here too (``gateway/plugin_keyless_inject.py``)."""
         from gateway.run import safe_schedule_threadsafe
         loop = getattr(self, "_gateway_loop", None)
-        if not getattr(self, "_running", False) or loop is None or loop.is_closed():
+        if on_result is not None and not isinstance(on_result, InjectionResult):
+            on_result = InjectionResult(on_result, loop)
+
+        def refuse() -> bool:
+            if on_result is not None:
+                on_result(False)
             return False
+
+        if (not getattr(self, "_running", False) or loop is None or loop.is_closed()
+                or (on_result is not None and not loop.is_running())):
+            return refuse()
 
         if keyless:
             from gateway import plugin_keyless_inject
             resolved = plugin_keyless_inject.resolve(self, plugin_home=plugin_home, plugin_id=plugin_id,
                                                      calling_session_key=calling_session_key)
             if resolved is None:
-                return False
+                return refuse()
             target = f"session={resolved[1].route} (no key given)"
             coro = plugin_keyless_inject.admit(self, *resolved, content=content, plugin_id=plugin_id)
         elif origin is not None:
             source = self._plugin_origin_source(origin, plugin_home=plugin_home, plugin_id=plugin_id)
             if source is None or not self._plugin_origin_admissible(source, plugin_home=plugin_home,
                                                                     plugin_id=plugin_id):
-                return False
+                return refuse()
             target = f"origin={source.platform.value}/{source.chat_id}"
             coro = self._dispatch_plugin_origin_injection(source=source, content=content, plugin_id=plugin_id)
         else:
             if not self._plugin_session_key_admissible(session_key, plugin_home=plugin_home, plugin_id=plugin_id):
-                return False
+                return refuse()
             target = f"session={session_key}"
             coro = self._dispatch_plugin_message_injection(
                 session_key=session_key, content=content, plugin_id=plugin_id, plugin_home=plugin_home,
@@ -205,7 +219,7 @@ class GatewayPluginInjectionMixin:
             except Exception:
                 coro.close()
                 logger.warning("Plugin message injection scheduling failed", exc_info=True)
-                return False
+                return refuse()
             self._background_tasks.add(future)
             future.add_done_callback(self._background_tasks.discard)
         else:
@@ -216,18 +230,21 @@ class GatewayPluginInjectionMixin:
                 log_message="Plugin message injection scheduling failed", log_level=logging.WARNING,
             )
             if future is None:
-                return False
+                return refuse()
 
         def _log_result(completed) -> None:
+            routed = False
             try:
-                if completed.result():
-                    return
+                routed = bool(completed.result())
+                if not routed:
+                    logger.warning("Plugin message injection was not routed: plugin=%s %s", plugin_id, target)
             except (asyncio.CancelledError, concurrent.futures.CancelledError):
                 return
-            except Exception:  # dispatch boundary: the plugin already got True; log, never raise
+            except Exception:
                 logger.warning("Plugin message injection failed: plugin=%s %s", plugin_id, target, exc_info=True)
-                return
-            logger.warning("Plugin message injection was not routed: plugin=%s %s", plugin_id, target)
+            finally:
+                if on_result is not None:
+                    on_result(routed)
 
         future.add_done_callback(_log_result)
         return True
@@ -245,12 +262,34 @@ class GatewayPluginInjectionMixin:
         from gateway.run import _async_profile_runtime_scope
         return _async_profile_runtime_scope(home or self._resolve_profile_home_for_source(source))
 
+    def _plugin_bot_policy_enabled(self, source: SessionSource) -> bool:
+        return (source.platform == Platform.DISCORD
+                and getattr(getattr(self, "config", None), "plugin_injection_bot_origin", True))
+
+    def _plugin_bot_allowed(self, source: SessionSource) -> bool:
+        # The plugin addresses this gateway directly. Only the live bot policy applies,
+        # without the inbound reply budget or a fallback to a human or role grant.
+        if TYPE_CHECKING:
+            assert isinstance(self, GatewayRunner)
+        adapter = self._delivery_adapter_for(source)
+        if callable(refresh := getattr(adapter, "_refresh_live_gates", None)):
+            refresh()
+        own_user = getattr(getattr(adapter, "_client", None), "user", None)
+        if own_user is not None and str(own_user.id) == source.user_id:
+            return False
+        return self._bot_sender_allowed(source)
+
     def _plugin_injection_authorized(self, source: SessionSource, *, plugin_id: str, target: str) -> bool:
         """Current gateway authorization for the route the injected turn will run as. Host-side
         plugin code is trusted to ask, never to widen access: a stored or supplied route must pass
         today's allowlists / pairing / allow-all, and adapter-time grants (Discord roles) do not count."""
+        if TYPE_CHECKING:
+            assert isinstance(self, GatewayRunner)
         try:
-            authorized = self._is_user_authorized_for_source(source, allow_adapter_delegation=False)
+            if source.is_bot is True and self._plugin_bot_policy_enabled(source):
+                authorized = self._under_authorization_profile(source, lambda: self._plugin_bot_allowed(source))
+            else:
+                authorized = self._is_user_authorized_for_source(source, allow_adapter_delegation=False)
         except Exception:
             logger.warning("Plugin message injection authorization check failed: plugin=%s %s",
                            plugin_id, target, exc_info=True)
@@ -308,6 +347,44 @@ class GatewayPluginInjectionMixin:
                        "plugin's profile home %s", plugin_id, session_key, plugin_home)
         return None
 
+    async def _legacy_discord_bot(self, source: SessionSource) -> bool | None:
+        """Share one in-flight lookup per Discord ID. Cache identity, never policy."""
+        if TYPE_CHECKING:
+            assert isinstance(self, GatewayRunner)
+        if not source.user_id or not source.user_id.isdecimal():
+            logger.warning("Plugin message injection bot lookup unavailable: invalid user ID")
+            return None
+        user_id = int(source.user_id)
+        if not hasattr(self, "_plugin_discord_bots"):
+            self._plugin_discord_bots: dict[int, bool] = {}
+            self._plugin_bot_lookups: dict[int, asyncio.Task] = {}
+        if user_id in self._plugin_discord_bots:
+            return self._plugin_discord_bots[user_id]
+        pending = self._plugin_bot_lookups
+        if user_id not in pending:
+            client = getattr(self._delivery_adapter_for(source), "_client", None)
+            if client is None:
+                logger.warning("Plugin message injection bot lookup unavailable: no Discord client")
+                return None
+            pending[user_id] = asyncio.create_task(self._lookup_discord_bot(client, user_id))
+        return await asyncio.shield(pending[user_id])
+
+    async def _lookup_discord_bot(self, client, user_id: int) -> bool | None:
+        try:
+            user = client.get_user(user_id)
+            if user is None:
+                async with asyncio.timeout(5):
+                    user = await client.fetch_user(user_id)
+            if not isinstance(user.bot, bool):
+                raise ValueError("invalid bot flag")
+            self._plugin_discord_bots[user_id] = user.bot
+            return user.bot
+        except Exception as exc:
+            logger.warning("Plugin message injection bot lookup failed: %s", type(exc).__name__, exc_info=True)
+            return None
+        finally:
+            self._plugin_bot_lookups.pop(user_id, None)
+
     async def _dispatch_plugin_message_injection(
         self, *, session_key: str, content: str, plugin_id: str, plugin_home: Optional[Path] = None,
     ) -> bool:
@@ -325,6 +402,14 @@ class GatewayPluginInjectionMixin:
                                                                plugin_home=plugin_home)
         if not self._plugin_messaging_session_owned(session_key, plugin_home=plugin_home, plugin_id=plugin_id):
             return False
+        if source.platform == Platform.DISCORD:
+            if not self._plugin_bot_policy_enabled(source):
+                source.is_bot = False
+            elif source.is_bot is None:
+                # A failed lookup grants no bot access. The ordinary allowlist still applies.
+                source.is_bot = bool(await self._legacy_discord_bot(source))
+                if not self._plugin_injection_accepting():
+                    return False
         if not self._plugin_injection_authorized(source, plugin_id=plugin_id, target=f"session={session_key}"):
             return False
 
