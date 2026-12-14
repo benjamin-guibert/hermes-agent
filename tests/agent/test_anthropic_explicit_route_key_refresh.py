@@ -150,7 +150,7 @@ def test_voice_turn_end_restore_reenables_oauth_refresh(monkeypatch):
         voice_turn_route.end_voice_turn_route(agent)
 
     assert agent._anthropic_api_key == _PRIMARY_OAUTH
-    assert agent._explicit_route_api_key == voice_key  # marker is stale by design; the comparison handles it
+    assert agent._explicit_route_api_key is None  # the voice turn gives the main route its own marker back
     changed, _ = _refresh(agent, _OAUTH)
     assert changed is True
     assert agent._anthropic_api_key == _OAUTH
