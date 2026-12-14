@@ -56,7 +56,7 @@ def _row_source(row, platform, profile):
     """The row's persisted origin, else its columns (``channel_directory`` reads rows the same way)."""
     from gateway.session import SessionSource
     try:
-        return SessionSource.from_dict(dict(row.origin))
+        return SessionSource.from_origin_dict(dict(row.origin))
     except (TypeError, ValueError, KeyError):
         pass
     if row.chat_id is None:
@@ -64,7 +64,7 @@ def _row_source(row, platform, profile):
     source = SessionSource(
         platform=platform, chat_id=str(row.chat_id), user_id=row.user_id,
         chat_type=row.chat_type or 'dm', thread_id=row.thread_id,
-        chat_name=row.display_name)
+        chat_name=row.display_name, is_bot=None if platform == Platform.DISCORD else False)
     if profile is not None:
         source.profile = profile
     return source
