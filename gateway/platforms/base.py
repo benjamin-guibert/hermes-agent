@@ -2199,7 +2199,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
         self._authorization_check = callback
 
     def _is_sender_authorized(self, user_id: Optional[str], chat_type: Optional[str] = None,
-                              chat_id: Optional[str] = None, *, is_bot: bool = False,
+                              chat_id: Optional[str] = None, *, is_bot: Optional[bool] = False,
                               thread_id: Optional[str] = None) -> Optional[bool]:
         """True/False from the registered check, or None when no check exists ("trust unknown",
         legacy). ``is_bot``/``thread_id`` are forwarded as keywords only when set so legacy
@@ -4515,7 +4515,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
         from gateway.bot_loop_guard import configured_bot_user
         def _opt(value) -> Optional[str]:
             return str(value) if value else None
-        fields = dict(
+        fields: dict[str, Any] = dict(
             platform=self.platform, chat_id=str(chat_id), chat_name=chat_name, chat_type=chat_type,
             user_id=None if user_id is None or user_id == "" else str(user_id),
             user_name=user_name, thread_id=_opt(thread_id),

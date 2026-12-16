@@ -1152,6 +1152,24 @@ class GatewayBusySessionMixin:
         except Exception as e:
             logger.debug("Failed to send busy-ack: %s", e)
 
+    def _admit_busy_sender(self, event: MessageEvent, session_key: str) -> bool:
+        if TYPE_CHECKING:
+            assert isinstance(self, GatewayRunner)
+        metadata = event.metadata or {}
+        if (event.internal and metadata.get("hermes_plugin_injection") and event.source.is_bot is True
+                and self._plugin_bot_policy_enabled(event.source)):
+            return self._plugin_injection_authorized(
+                event.source, plugin_id=metadata["hermes_plugin_id"], target=f"session={session_key}")
+        if not self._is_user_authorized_for_source(event.source):
+            logger.warning(
+                "Dropping message from unauthorized user in active session: "
+                "user=%s, platform=%s, session=%s", event.source.user_id,
+                event.source.platform.value if event.source.platform else "unknown", session_key,
+            )
+            return False
+        # A steered or queued follow-up never reaches _hm_admit_event, so the budget is charged here.
+        return self._admit_bot_message_for_source(event.source) and self._admit_bot_chain(event)
+
     async def _handle_active_session_busy_message(self, event: MessageEvent, session_key: str) -> bool:
         # Gateway wakes have no external user identity. Admit them before auth/drain/approval
         # handling, without merging their text into an already queued human message.
@@ -1167,15 +1185,7 @@ class GatewayBusySessionMixin:
         from gateway.run import _AGENT_PENDING_SENTINEL
         # See #17775. A primary transport can route a turn into a secondary
         # profile, so authorize in the stamped transport scope.
-        if not self._is_user_authorized_for_source(event.source):
-            logger.warning(
-                "Dropping message from unauthorized user in active session: "
-                "user=%s, platform=%s, session=%s", event.source.user_id,
-                event.source.platform.value if event.source.platform else "unknown", session_key,
-            )
-            return True  # handled (silently dropped); do not fall through
-        # A steered or queued follow-up never reaches _hm_admit_event, so the budget is charged here.
-        if not (self._admit_bot_message_for_source(event.source) and self._admit_bot_chain(event)):
+        if not self._admit_busy_sender(event, session_key):
             return True
         event._bot_loop_admitted = True
         if self._mute_drops(event):  # never steers, interrupts or queues; a bare yes/no still answers
