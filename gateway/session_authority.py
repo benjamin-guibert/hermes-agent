@@ -68,6 +68,8 @@ class LiveSession:
     # The messaging ingress tells the platform user once per pause episode (unknown head,
     # preflight refusal), not per message; the drain clears it when the FIFO moves again.
     pause_notified: bool = False
+    # The head was refused ``not_found`` in a messaging chat: its adapter's connect drains it again.
+    awaits_adapter: bool = False
     # Failed-delegation wakes run in a row with no viewer (session_completion_notes.UNATTENDED_WAKE_LIMIT).
     unattended_wakes: int = 0
     mutation_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -228,6 +230,7 @@ class SessionAuthority:
         # Set by profile retirement (unserve): the drain claims no successor after its running turn.
         self.retiring = False
         self.retired = False
+        self.lost_chat_lines: list = []  # owed to the chats at boot
         self._classic_evict_at = {}  # route -> last leaked/reaped-slot eviction check (monotonic)
         self.executing = {}  # session id -> generation whose execution is in progress (publish fence)
         self._loop = None
@@ -1668,10 +1671,10 @@ class SessionAuthority:
                     row, first = await self._claim_next(ref, live)
                 except AuthorityRefusal as exc:
                     if exc.reason == 'unknown_execution':
-                        # An automation turn nobody is waiting on settles interrupted (GW-10); only a
-                        # person's lost turn keeps the FIFO paused for them to resolve.
-                        from gateway.session_unattended_unknown import settle_unattended_unknown
-                        if await settle_unattended_unknown(self, ref):
+                        # An automation turn nobody is waiting on settles interrupted (GW-10), and so does
+                        # a person's turn from a messaging chat (like /discard); other surfaces stay paused.
+                        from gateway.session_lost_chat_turn import settle_lost_unknown
+                        if await settle_lost_unknown(self, ref):
                             continue
                     if exc.reason == 'admission_conflict':
                         # A verdict on the head alone (its route or binding moved under it) that every drain
@@ -1691,6 +1694,8 @@ class SessionAuthority:
                     import logging
                     from gateway.session_local_recovery import _refused_check
                     logging.getLogger(__name__).warning('Session %s paused: %s', ref.session_id, _refused_check(exc))
+                    from gateway.session_lost_chat_turn import adapter_pause_heals
+                    live.awaits_adapter = exc.reason == 'not_found' and await adapter_pause_heals(self, live)
                     self._pause(ref, exc.reason)
                     return None
             except (CorruptStoreError, StoreReplaced):
@@ -1752,9 +1757,10 @@ class SessionAuthority:
             self.pending_steers.pop(ref.session_id, None)
             self.adopted.pop(ref.session_id, None)
             # An automation turn nobody waits on settles here, at the exit that fenced it (GW-10),
-            # so the followers already queued run in this drain; a person's turn still pauses.
-            from gateway.session_unattended_unknown import settle_unattended_unknown
-            if await settle_unattended_unknown(self, ref):
+            # so the followers already queued run in this drain; so does a messaging chat's person
+            # turn (like /discard). Other surfaces' person turns still pause.
+            from gateway.session_lost_chat_turn import settle_lost_unknown
+            if await settle_lost_unknown(self, ref):
                 return None, 'settled_unknown'
             self._pause(ref, 'unknown_execution')
             raise
@@ -1924,6 +1930,8 @@ async def initialize_session_authority(runner, *, profile_id, instance_id, persi
     # Calls release_admission_media (file stat/delete), so keep it off the shared store pool.
     from gateway.session_unattended_unknown import settle_recovered_unattended
     await asyncio.to_thread(settle_recovered_unattended, persistence, epoch)
+    from gateway.session_lost_chat_turn import settle_recovered_chat_turns
+    lost_chat_lines = await asyncio.to_thread(settle_recovered_chat_turns, persistence, epoch)
     await persistence.aio.call(backfill_legacy_session_owners, persistence)
     await persistence.aio.call(backfill_compression_created_sources, persistence)
     from gateway.session_local_recovery import release_handed_off_receipts
@@ -1933,6 +1941,7 @@ async def initialize_session_authority(runner, *, profile_id, instance_id, persi
     authority = SessionAuthority(runner, profile_id=profile_id, instance_id=instance_id, epoch=epoch,
                                  persistence=persistence)
     authority._loop = asyncio.get_running_loop()
+    authority.lost_chat_lines = lost_chat_lines  # posted once the adapters connect (recover_profile_native_sessions)
     # Prepare while private; publish and register in one loop step, with no intervening await.
     from gateway.session_local_startup import recover_local_sessions_async
     await recover_local_sessions_async(authority, initial=True)
