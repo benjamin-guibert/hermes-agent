@@ -10,6 +10,7 @@ import contextlib
 import threading
 
 from .method_ctx import bind_module
+from .session_workdir import _session_source
 
 
 # Child-session live mirror: a delegated child's activity reaches the gateway only as
@@ -422,6 +423,16 @@ def _sync_agent_fallback_with_config(sid: str, session: dict) -> None:
         chain = get_fallback_chain(load_user_config_effective(_active_config_path(), fail_closed=True))
     except Exception as e:
         logger.warning("fallback chain sync skipped for %s (keeping current chain): %s", sid, e)
+        return
+    from agent.fallback_cooldown import init_fallback_left_chain
+    if init_fallback_left_chain(agent, chain):
+        # Built on a fallback pick the chain no longer lists: the agent runs it as its own runtime, so
+        # no chain refresh moves it. Rebuild from the current config (primary first); a failed rebuild
+        # raises into the turn's error frame and the stale route is never called.
+        _rebuild_session_agent(sid, session, session_id=session["session_key"],
+                               platform_override=_session_source(session))
+        with contextlib.suppress(Exception):
+            agent.release_clients()
         return
     GatewayRunner._apply_fallback_chain_to_agent(agent, chain)
 

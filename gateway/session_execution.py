@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from ruamel.yaml.error import YAMLError
 
+from agent.fallback_cooldown import init_fallback_left_chain
 from agent.interrupt_compat import _accepts_keyword
 from agent.native_compaction import apply_live_compaction_settings
 from agent.replay_cleanup import strip_stale_dangerous_confirmations
@@ -226,6 +227,15 @@ class GatewaySessionAgentMixin:
                 agent._launch_api_key = launch_key(active_authority(runner), policy)
         return agent
 
+    @staticmethod
+    def _cached_route_is_gone(agent, locked: bool, chain: list | None) -> bool:
+        """A cached agent on a fallback cannot serve a confirmed lock, and one built on a fallback
+        entry that ``chain`` no longer lists cannot serve at all: its primary never resolved, so only
+        a rebuild from the current config tries the primary, then the configured chain."""
+        if locked:
+            return bool(getattr(agent, "_fallback_activated", False))
+        return init_fallback_left_chain(agent, chain)
+
     def _resolve_turn_agent(self, turn_route, platform_key, combined_ephemeral, max_iterations, reasoning_config, pr):
         """Reuse this session's cached AIAgent (frozen system prompt + tool schemas → prompt cache
         hits) or build a fresh one. Returns (agent, reused_cached_agent)."""
@@ -255,13 +265,13 @@ class GatewaySessionAgentMixin:
         # (disk I/O under the lock stalls the idle-sweep watcher and Discord heartbeats). A chain
         # configured after caching must reach the next turn; per-session serialization keeps it safe.
         locked = api_runtime_locked() is not None
-        if found.reused and agent is not None and locked and getattr(agent, "_fallback_activated", False):
-            # A cached agent already moved onto a fallback provider cannot serve a confirmed lock.
+        chain = None if locked or not (found.reused and agent is not None) else runner._refresh_fallback_model()
+        if found.reused and agent is not None and self._cached_route_is_gone(agent, locked, chain):
             found.evicted, found.reused, agent = agent, False, None
             with cache_lock:
                 cache.pop(ctx.session_key, None)
         if found.reused and agent is not None:
-            self._runner._apply_fallback_chain_to_agent(agent, None if locked else runner._refresh_fallback_model())
+            self._runner._apply_fallback_chain_to_agent(agent, chain)
             _refresh_local_compaction(agent)
         self._displaced_agent = found.evicted  # the turn runner's notice dedupe reads it
         if found.evicted is not None:
