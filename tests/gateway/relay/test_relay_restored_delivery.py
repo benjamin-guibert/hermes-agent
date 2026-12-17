@@ -76,14 +76,15 @@ def _runner(home, *, multiplex, native=False):
     return runner, relay, discord
 
 
-def _interrupt_relayed_session(home, *, multiplex):
+async def _interrupt_relayed_session(home, *, multiplex):
     """A previous process received a relayed DM and was restarted mid-turn."""
     runner, relay, _ = _runner(home, multiplex=multiplex)
     source = SessionSource(platform=Platform.DISCORD, chat_id=CHAT, chat_type="dm", user_id=OWNER,
                            delivered_via_upstream_relay=True)
     resolve_identity(source, runner=runner, adapter=relay)
     entry = runner.session_store.get_or_create_session(source)
-    assert runner.session_store.mark_resume_pending(entry.session_key, "restart_timeout")
+    # As in AsyncSessionStore, finish the write before the next runner opens the store.
+    assert await asyncio.to_thread(runner.session_store.mark_resume_pending, entry.session_key, "restart_timeout")
     return entry.session_key
 
 
@@ -99,7 +100,7 @@ def _record_dispatch(adapter, dispatched):
 @pytest.mark.parametrize("multiplex", [False, True], ids=["standalone", "multiplexed-primary"])
 @pytest.mark.parametrize("trigger", ["startup", "relay-reconnect"])
 async def test_restored_relay_session_resumes_and_replies_through_the_relay(gateway_home, multiplex, trigger):
-    key = _interrupt_relayed_session(gateway_home, multiplex=multiplex)
+    key = await _interrupt_relayed_session(gateway_home, multiplex=multiplex)
     runner, relay, _ = _runner(gateway_home, multiplex=multiplex)
     frames, dispatched = [], []
 
@@ -128,7 +129,7 @@ async def test_restored_delivery_never_takes_the_relay_over_a_native_bot_or_for_
     gateway_home, monkeypatch,
 ):
     # A live native Discord adapter outranks a Relay that also fronts Discord.
-    _interrupt_relayed_session(gateway_home, multiplex=False)
+    await _interrupt_relayed_session(gateway_home, multiplex=False)
     runner, relay, discord = _runner(gateway_home, multiplex=False, native=True)
     dispatched = []
     _record_dispatch(relay, dispatched)
@@ -142,7 +143,7 @@ async def test_restored_delivery_never_takes_the_relay_over_a_native_bot_or_for_
     secondary.mkdir(parents=True)
     monkeypatch.setattr("hermes_cli.profiles.get_profile_dir",
                         lambda name: gateway_home if name == "default" else gateway_home / "profiles" / name)
-    key = _interrupt_relayed_session(gateway_home, multiplex=True)
+    key = await _interrupt_relayed_session(gateway_home, multiplex=True)
     runner, relay, _ = _runner(gateway_home, multiplex=True)
     runner._profile_adapters = {"team_b": {}}
     runner.session_store._ensure_loaded()
