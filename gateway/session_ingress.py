@@ -6,6 +6,7 @@ from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from dataclasses import replace
 
 from gateway.platforms.event import MessageEvent, ProcessingOutcome
+from gateway.platforms.base_delivery_ledger import final_reply_scope
 from gateway.session_envelope import restore_native
 from gateway.session_producer_lifecycle import (
     close_observed_turn, close_producer_turn, close_settled_turn, producer_turn)
@@ -586,11 +587,12 @@ async def deliver_response(adapter, event, session_key, response):
     async with prefetched_delivery_scopes(adapter, event), AsyncExitStack() as cleanup:
         extracted = await adapter._extract_response_content(text, event, session_key, is_ephemeral_response=ttl > 0, cleanup=cleanup)
         metadata = _mark_notify_metadata(_thread_metadata_for_event(event))
-        if extracted.text_content and not voice_only:
-            await adapter._send_final_text(event, session_key, extracted.text_content,
-                                           metadata, ttl > 0, ttl, results.append)
-        await adapter._deliver_attachments(event, extracted, metadata, anything_sent=bool(results) or voice_only,
-                                           record_delivery=results.append)
+        with final_reply_scope(adapter, event):
+            if extracted.text_content and not voice_only:
+                await adapter._send_final_text(event, session_key, extracted.text_content,
+                                               metadata, ttl > 0, ttl, results.append)
+            await adapter._deliver_attachments(event, extracted, metadata, anything_sent=bool(results) or voice_only,
+                                               record_delivery=results.append)
     if voice_only and not results:
         return True  # the voice delivered it
     return any(getattr(result, 'success', False) for result in results if result is not None)
