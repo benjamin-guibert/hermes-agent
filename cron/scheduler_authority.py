@@ -74,8 +74,9 @@ def _lift_pause(job_id, pause):
 
 
 def run_canonical_job(job, *, extra_prompt=None, cancel_event=None, execution_id=None):
+    from cron import update_fence
     from gateway.session_cron import owner_for_home, operation
-    from hermes_cli.gateway_client import connect_gateway
+    from hermes_cli.gateway_client import GatewayUnavailableError, connect_gateway
     from hermes_constants import get_hermes_home
     from storage_user_copy import error_type_name
     from utils import atomic_json_write
@@ -94,6 +95,10 @@ def run_canonical_job(job, *, extra_prompt=None, cancel_event=None, execution_id
             raise CronExecutionUnknown('cron admission identity conflict')
     attempted = journal.exists()
     owner = owner_for_home(get_hermes_home())
+
+    def refused_by_update(exc):
+        return (isinstance(exc, GatewayUnavailableError) and exc.reason_code == "update_paused"
+                and job.get("_scheduled_instant") and job.get("fire_claim") and update_fence.enabled())
 
     def write_journal():
         root.mkdir(parents=True, exist_ok=True)
@@ -114,9 +119,14 @@ def run_canonical_job(job, *, extra_prompt=None, cancel_event=None, execution_id
             from hermes_cli.gateway_client import GatewayRPCError
             # A returned owner exception is definite; a transport disconnect is not. Even an
             # owner error after commit must retain the admitted identity, so verify its absence.
-            if owner is not None or isinstance(exc, GatewayRPCError):
+            paused = refused_by_update(exc)
+            if owner is not None or isinstance(exc, GatewayRPCError) or paused:
                 state = await call('recover', params)
                 if state['status'] == 'missing':
+                    if paused:
+                        await asyncio.to_thread(journal.unlink, missing_ok=True)
+                        attempted = False
+                        raise
                     error = f'{error_type_name(exc)}: {exc}'
                     result = [False, f'# Cron Job: {job["id"]} (FAILED)\n\n{error}\n', '', error]
                     record['refusal'] = result
@@ -172,6 +182,8 @@ def run_canonical_job(job, *, extra_prompt=None, cancel_event=None, execution_id
     except Exception as exc:
         if attempted:
             raise CronExecutionUnknown(f'Cron execution unverified; reconcile {journal}: {exc}') from exc
+        if refused_by_update(exc):
+            raise update_fence.UpdatePaused(f'{error_type_name(exc)}: {exc}') from exc
         error = f'{error_type_name(exc)}: {exc}'
         return False, f'# Cron Job: {job["id"]} (FAILED)\n\n{error}\n', '', error
 

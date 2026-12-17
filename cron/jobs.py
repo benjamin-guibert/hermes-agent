@@ -2370,6 +2370,8 @@ def _record_run_outcome(
     ``no_change`` tick, or an empty/gated script run). The desktop's Bell tray reads it to tell
     results worth surfacing from bookkeeping-only ticks; a later run overwrites it either way.
     """
+    if job.pop("update_deferred", None):
+        job.pop("last_fire_error", None)
     job["last_run_at"] = now
     job["last_run_silent"] = bool(silent)
     job.pop("manual_run_at", None)
@@ -3158,9 +3160,7 @@ def _evaluate_due_job(job: dict[str, Any], scan: _DueScan, run_claim_ttl: float)
     recurring jobs; then once due: re-anchor stale cron instants, fast-forward missed recurring
     runs, retire/guard one-shots, and finally stamp the run claim / dispatch record."""
     now = scan.now
-    # Cross-process guard: another process's live one-shot run_claim (younger than TTL) — do NOT
-    # re-dispatch. Malformed/future-dated claims (clock/TZ skew) count as stale, never eternally
-    # fresh.
+    # Another process's live one-shot run_claim prevents re-dispatch until its TTL.
     if (
         job.get("schedule", {}).get("kind") == "once"
         and _claim_is_live(job.get("run_claim"), now, run_claim_ttl)
@@ -3178,9 +3178,7 @@ def _evaluate_due_job(job: dict[str, Any], scan: _DueScan, run_claim_ttl: float)
     d = _DueJob(job, scan, next_run, raw_next_run_dt, _ensure_aware(raw_next_run_dt, zone))
     kind = d.kind
     recurring = kind in {"cron", "interval"}
-    # Intentionally string-exact on raw stored values: trigger_job stamps the SAME isoformat string
-    # into both fields, and any rewrite of next_run_at (edit, re-anchor, fire-claim advance) must
-    # invalidate the marker. Do not "fix" this with _ensure_aware normalization.
+    # trigger_job stamps identical strings. A rewrite of next_run_at invalidates the marker.
     manual_run = job.get("manual_run_at") == next_run
     from cron.occurrences import completed_occurrence, scheduled_instant
 
@@ -3201,15 +3199,17 @@ def _evaluate_due_job(job: dict[str, Any], scan: _DueScan, run_claim_ttl: float)
     # Only the dispatch snapshot carries this field; never infer it from a later stamp.
     job["_scheduled_instant"] = None if manual_run else scheduled_instant(job.get("next_run_at"))
 
+    from cron.update_fence import enabled as defer_updates
+    deferred = (job.get("update_deferred") or {}).get("slot") == next_run and defer_updates()
     if not manual_run and kind == "cron" and _reanchor_stale_cron(d):
         return False
     grace = _compute_grace_seconds(d.schedule, job.get("grace_minutes"))
     from cron.missed_runs import fast_forward_missed_recurring, retire_expired_oneshot
 
-    if not manual_run and recurring and fast_forward_missed_recurring(d, grace):
+    if not manual_run and not deferred and recurring and fast_forward_missed_recurring(d, grace):
         return False
     if kind == "once":
-        if retire_expired_oneshot(d) or _oneshot_dispatch_limit_reached(job, scan):
+        if (not deferred and retire_expired_oneshot(d)) or _oneshot_dispatch_limit_reached(job, scan):
             return False
         # Durably claim the one-shot for the DURATION of its run: a second scheduler process on the
         # same HERMES_HOME must not re-dispatch it while in flight, and advancing next_run_at by a
@@ -3231,7 +3231,7 @@ def _evaluate_due_job(job: dict[str, Any], scan: _DueScan, run_claim_ttl: float)
             "scheduled_at": next_run,
             "dispatched_at": now.isoformat(),
             "lateness_seconds": round(lateness, 1),
-            "kind": _classify_dispatch_lateness(lateness, grace),
+            "kind": "late" if deferred else _classify_dispatch_lateness(lateness, grace),
         }
         job["last_dispatch"] = dispatch_stamp
         # The tick advances next_run_at past this occurrence before any fire claim exists; the
