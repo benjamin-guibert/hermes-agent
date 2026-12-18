@@ -87,7 +87,8 @@ def test_telegram_fifo_unknown_and_current_authorization_survive_sigkill(tmp_pat
         threading.Thread(target=peer.serve_forever, daemon=True).start()
     base = f'http://127.0.0.1:{model.server_port}/v1'
     cfg = {'model': {'provider': 'custom', 'default': 'local-wire-stub', 'base_url': base},
-           'gateway': {'multiplex_profiles': False},
+           # The pause contract; with the switch on, boot settles the lost chat turn by itself.
+           'gateway': {'multiplex_profiles': False, 'messaging_auto_discard_lost_turns': False},
            'platforms': {'telegram': {'enabled': True, 'extra': {
                'base_url': f'http://127.0.0.1:{bot.server_port}/bot', 'dm_policy': 'allowlist'}}},
            'auxiliary': {'title_generation': {'enabled': False}},
