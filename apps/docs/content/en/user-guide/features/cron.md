@@ -1353,6 +1353,12 @@ logged. Jobs inside grace and explicit manual triggers still run normally; if th
 next occurrence cannot be computed, the existing run-once fallback is preserved.
 This does not change resume behavior or the hosted-provider sweep below.
 
+By default, `cron.defer_during_update` is `true`. If an update blocks a job before it starts,
+`hermes cron runs` shows `skipped`. The scheduler retries the same slot on the next tick.
+If the update still blocks it after `cron.update_fence_grace_minutes` (default `60`) from the
+first refusal, the job fails and sends its usual alert. Set `cron.defer_during_update` to
+`false` to treat each refusal as a failure.
+
 **Per job.** A job can override the default with `catch_up`:
 
 ```bash
