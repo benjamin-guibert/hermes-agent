@@ -689,6 +689,7 @@ class GatewayInboundMixin(
                 authority.fence_route(_quick_key, arrival)
             return
         from gateway.session_contract import SessionActor, SessionRef
+        from gateway.session_ingress import release_stopped_turn
         from gateway.session_persistence import authority_persistence
         from persistence.core.errors import AuthorityRefusal, StoreUnavailable
         ref = SessionRef(authority.profile_id, sid)
@@ -697,16 +698,14 @@ class GatewayInboundMixin(
         if (store := authority_persistence(authority)) is None:
             raise StoreUnavailable(f"no storage handle for {authority.profile_id}")
         rows = await asyncio.to_thread(store.admissions.list, session_id=sid)
-        # A FIFO paused on a lost (``unknown``) turn is the operator's to resume: its pause notice
-        # promised the queued followers stay saved, so a /new from the chat leaves them queued.
+        # After an unknown turn, /new keeps queued input for the operator to resume.
         paused = any(row.status == 'unknown' for row in rows)
         if not paused:
             # Input (and a command's turn) that arrived before this and is not committed yet never
             # commits after it; one that committed before the fence is in the second listing and
             # cancelled below. A paused FIFO keeps both, like its queued followers.
             authority.fence_route(_quick_key, arrival)
-            # Snapshot between ordered writes: every listed relay row must have published
-            # its read order before we decide whether this command cancels it.
+            # Read between ordered writes so each relay row has a read order before cancellation.
             if (ordered := getattr(authority, '_ordered_writes', None)) is None:
                 ordered = authority._ordered_writes = asyncio.Lock()
             async with ordered:
@@ -725,6 +724,7 @@ class GatewayInboundMixin(
             # Settled meanwhile (stale_generation): there is no claimed turn left to stop.
             with suppress(AuthorityRefusal):
                 await authority.interrupt(actor, ref, handle.execution_generation)
+                release_stopped_turn(authority, ref, handle.execution_generation)
 
     def _hm_in_telegram_grace(self, event: MessageEvent, source: SessionSource, _quick_key: str) -> bool:
         """A Telegram text or voice follow-up inside the post-start grace window (it waits, never interrupts).
