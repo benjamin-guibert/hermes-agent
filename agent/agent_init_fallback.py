@@ -81,7 +81,8 @@ def walk_init_fallback_chain(agent, fallback_model, *, primary: Optional[tuple[A
             logger.debug("Init-time fallback entry %s resolved no usable credentials", fb_provider)
             refused.append((fb_provider, "no usable credentials"))
             continue
-        agent._fallback_activated = True
+        # Remember the pick: a chain edit that drops it rebuilds the cached agent (``init_fallback_left_chain``).
+        agent._fallback_activated, agent._init_fallback_entry = True, fb
         # Shown at turn start ("⚠️ Provider fallback: X unavailable; using Y"): the user must see which provider
         # answers. The gateway and TUI replace it with their own when they switched before building the agent.
         agent._pending_fallback_notice = pre_agent_fallback_notice(primary_provider, primary_model, fb_provider, fb["model"])
