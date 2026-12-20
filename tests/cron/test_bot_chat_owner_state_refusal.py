@@ -104,13 +104,14 @@ async def test_a_parked_report_sent_through_the_delivery_queue_settles_only_afte
         from cron import bot_chat_legacy
         store = wired.authority.runner.session_store
         route = wired.authority.sessions[wired.chat].route
-        assert store.suspend_session(route)
+        # As in the gateway, finish the save before the delivery worker reads it.
+        assert await asyncio.to_thread(store.suspend_session, route)
         for _ in range(3):
             await asyncio.to_thread(drain_legacy_pending)
             [record] = _pending(wired)
             assert record['status'] == 'queued' and not record.get('refusals')
             monkeypatch.setattr(bot_chat_legacy, '_now', lambda: record.get('retry_at', 0) + 1)
-        store._update_entry(route, lambda entry: setattr(entry, 'suspended', False))
+        await asyncio.to_thread(store._update_entry, route, lambda entry: setattr(entry, 'suspended', False))
     elif outcome in ('store_unavailable', 'ambiguous'):
         # Point only the parked target at an offline path (the fixture's
         # open SQLite file cannot be renamed on Windows).

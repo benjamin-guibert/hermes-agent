@@ -6,6 +6,7 @@ marker, compare-and-swap cleanup, and promotion into the existing
 ``resume_pending`` recovery path after an unclean exit.
 """
 
+import asyncio
 import os
 import time
 from datetime import datetime, timedelta
@@ -559,7 +560,8 @@ async def test_a_turn_killed_mid_flight_at_every_boot_is_suspended_not_replayed_
     source = _turn(store, "stuck", marked=True, reply=None)
     stale = _turn(store, "stale", marked=True, reply=None)
     stale_key = _entry_for(store, stale).session_key
-    store._update_entry(stale_key, lambda e: setattr(
+    # As in the gateway, finish the save before reopening the store.
+    await asyncio.to_thread(store._update_entry, stale_key, lambda e: setattr(
         e, "active_turn_started_at", e.active_turn_started_at - timedelta(days=1)) or True)
     threshold = GatewayRunner._STUCK_LOOP_THRESHOLD
     for boot in range(1, threshold + 1):
