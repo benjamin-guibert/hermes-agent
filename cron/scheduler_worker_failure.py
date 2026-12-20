@@ -1,6 +1,16 @@
 """Job-level visibility for a recovered, acknowledged worker death."""
 
 
+def finish_worker_handoff(job: dict, *, adapters=None, loop=None) -> bool:
+    """A worker can adopt the row, then be refused before the agent turn starts."""
+    from cron import scheduler
+
+    record = scheduler.get_execution(str(job["execution_id"])) or {}
+    if record.get("status") == "unknown":
+        record_unknown_worker_outcome(job, adapters=adapters, loop=loop)
+    return record.get("status") != "skipped"
+
+
 def record_unknown_worker_outcome(
     job: dict, *, error=None, adapters=None, loop=None
 ) -> bool:
