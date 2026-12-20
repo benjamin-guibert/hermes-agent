@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+
 from tui_gateway import user_device_sidecar
 from tui_gateway.transport import current_transport
 
@@ -550,7 +552,7 @@ def _resolve_runtime_with_fallback(resolve_kwargs: dict | None = None) -> _Runti
                 logging.getLogger(__name__).warning(
                     "Primary %s (%s), falling back to %s model %s",
                     primary_failure_wording(primary_exc)[0], primary_exc, fb_provider, fb_model)
-                return _RuntimeFallbackResolution(runtime, fb_model, True)
+                return _RuntimeFallbackResolution(runtime, fb_model, True, copy.deepcopy(entry))
             except Exception:
                 continue
         raise
@@ -604,6 +606,7 @@ def _resolve_agent_model_runtime(model_override, provider_override) -> tuple[str
         primary_provider = requested_provider or (cfg_model.get("provider") if isinstance(cfg_model, dict) else None)
         resolution.runtime["_fallback_notice"] = pre_agent_fallback_notice(
             primary_provider, model, resolution.runtime.get("provider"), resolution.selected_model)
+        resolution.runtime["_init_fallback_entry"] = resolution.entry
         return resolution.selected_model, resolution.runtime
     from hermes_cli.local_runtime.endpoint import LLAMACPP_ALIASES
     alias = str(requested_provider or "").strip().lower() in LLAMACPP_ALIASES
@@ -681,6 +684,7 @@ def _make_agent(
     system_prompt = _startup_system_prompt(cfg, session_id or key)
     model, runtime = _resolve_agent_model_runtime(model_override, provider_override)
     fallback_notice = runtime.pop("_fallback_notice", None)
+    init_pick = runtime.pop("_init_fallback_entry", None)
     _pr = _load_provider_routing()
     platform = _resolve_agent_platform(platform_override)
     ignore_rules = is_truthy_value(os.environ.get("HERMES_IGNORE_RULES"))
@@ -722,6 +726,9 @@ def _make_agent(
     if context_cwd_is_launch_artifact is None:
         context_cwd_is_launch_artifact = _context_cwd_is_launch_artifact(session)
     agent._context_cwd_is_launch_artifact = bool(context_cwd_is_launch_artifact)
+    if init_pick is not None:
+        # Built on a fallback pick: a chain edit that drops it rebuilds this agent at turn start.
+        agent._init_fallback_entry = init_pick
     if fallback_notice:
         # Emitted once at the start of the next turn via _emit_pending_fallback_notice -> status_callback.
         agent._pending_fallback_notice = fallback_notice
