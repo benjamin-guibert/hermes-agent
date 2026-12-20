@@ -17,7 +17,7 @@ from typing import Dict, List, Optional, Any
 from .config import Platform, GatewayConfig, HomeChannel
 from .whatsapp_identity import canonical_whatsapp_identifier
 from gateway.session_detached import detached_route_of
-from gateway.session_identity import receiving_bridge_home, transport_profile_of
+from gateway.session_identity import receiving_bridge_home, replace_source, transport_profile_of
 from gateway.session_persistence import SessionPersistenceMixin, _DB_UNPINNED
 from gateway.session_prompt_pin import SessionPromptPinMixin, sanitize_prompt_pin
 from gateway.session_recovery import SessionRecoveryMixin
@@ -82,7 +82,7 @@ class SessionSource:
     chat_topic: Optional[str] = None  # channel topic/description (Discord, Slack)
     user_id_alt: Optional[str] = None  # platform-specific stable alt ID (Signal UUID, Feishu union_id)
     chat_id_alt: Optional[str] = None  # Signal group internal ID
-    is_bot: bool = False  # message author is a bot/webhook (Discord)
+    is_bot: Optional[bool] = False  # None for a Discord origin saved without sender metadata
     _transport_adapter_ref: Any = field(default=None, init=False, repr=False, compare=False)
     # Platform-neutral SCOPE discriminator (Discord guild / Slack workspace / Matrix server) driving
     # isolation. ``guild_id`` is a deprecated alias: both written, ``scope_id`` wins on read.
@@ -161,6 +161,21 @@ class SessionSource:
         if self.shared_session:
             d["shared_session"] = True
         return d
+
+    def to_origin_dict(self) -> dict[str, Any]:
+        """Only durable origins carry bot authority. A plugin-supplied source cannot assert it."""
+        data = self.to_dict()
+        if self.platform == Platform.DISCORD and self.is_bot is not None:
+            data["is_bot"] = self.is_bot
+        return data
+
+    @classmethod
+    def from_origin_dict(cls, data: dict[str, Any]) -> "SessionSource":
+        source = cls.from_dict(data)
+        if source.platform == Platform.DISCORD:
+            flag = data.get("is_bot")
+            source.is_bot = flag if isinstance(flag, bool) else None
+        return source
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "SessionSource":
@@ -599,13 +614,13 @@ class SessionEntry:
         if self.transport_profile:
             result["transport_profile"] = self.transport_profile
         if self.origin:
-            result["origin"] = self.origin.to_dict()
+            result["origin"] = self.origin.to_origin_dict()
         return result
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "SessionEntry":
         origin = data.get("origin")
-        origin = SessionSource.from_dict(origin) if isinstance(origin, dict) else None
+        origin = SessionSource.from_origin_dict(origin) if isinstance(origin, dict) else None
         platform = None
         if data.get("platform"):
             try:
@@ -1063,6 +1078,8 @@ class SessionStore(
         """One routing transition for the single-flight owner. All blocking I/O (SQLite SELECTs,
         index rewrite + fsync, recovery queries) runs *outside* ``self._lock``, which protects
         only ``_entries`` / ``_loaded`` mutations."""
+        if source.platform == Platform.DISCORD and not self.config.plugin_injection_bot_origin:
+            source = replace_source(source, is_bot=None)
         session_key = self._generate_session_key(source)
         now = _now()
         if not force_new:

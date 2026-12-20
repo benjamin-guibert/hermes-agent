@@ -1201,7 +1201,9 @@ ctx.inject_message(
 )
 ```
 
-**Signature:** `ctx.inject_message(content: str, role: str = "user", *, session_key: str | None = None, origin: Mapping[str, Any] | None = None) -> bool`
+**Signature:** `ctx.inject_message(content: str, role: str = "user", *, session_key: str | None = None, origin: Mapping[str, Any] | None = None, on_result: Callable[[bool], None] | None = None) -> bool`
+
+Pass a synchronous `on_result` callback to get one routing verdict for a keyed, origin, or keyless call. It receives `True` on queue admission or adapter dispatch and `False` on refusal (including an immediate `False` return), routing failure, cancellation, or shutdown. It runs on the gateway loop when available, otherwise on the calling thread. Hermes logs callback errors. The verdict does not confirm a reply or platform delivery.
 
 Plugins run in the gateway on every local surface (classic CLI, TUI and Desktop), so an injected message never cancels work in progress:
 
@@ -1224,6 +1226,7 @@ In gateway mode with a key:
 - Hermes reuses that session's stored platform, chat, thread, agent, and conversation history. Plugins cannot change that route through `session_key`.
 - The session must belong to the plugin's own agent: the key of another agent's chat or local session gets `False` right away, with the reason in the gateway log.
 - Hermes rechecks the stored route against the gateway's current authorisation rules before dispatch.
+- With `gateway.plugin_injection_bot_origin` (default `true`), Discord bot origins require the current `allow_bots` mode to be `mentions` or `all`. The plugin addresses the agent directly, so no mention is needed and the bot reply cooldown does not apply. For older sessions, Hermes checks the Discord user cache, then allows up to five seconds for a user lookup. Set this option to `false` to restore the previous authorization behavior and disable lookups.
 - Routes that relied only on an adapter-time or upstream authorisation decision are rejected unless Hermes can revalidate them from current core allowlists, pairing, or explicit allow-all configuration.
 - Injected text is always conversational input. It cannot invoke slash commands, approve tools, or resolve pending confirmation and clarification prompts.
 - The route and conversation are pinned while dispatch is pending. Hermes drops the request if topic recovery changes the route or the session rotates before handling starts.
