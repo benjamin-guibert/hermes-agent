@@ -1353,6 +1353,18 @@ logged. Jobs inside grace and explicit manual triggers still run normally; if th
 next occurrence cannot be computed, the existing run-once fallback is preserved.
 This does not change resume behavior or the hosted-provider sweep below.
 
+By default, `cron.defer_during_update` is `true`. While an update owns the install, the
+built-in scheduler leaves due jobs in place. It starts no worker and creates no run record.
+When the update ends, the scheduler runs each due job once. If an update starts after dispatch
+and the gateway refuses the job before work starts, `hermes cron runs` shows `skipped` and
+the scheduler retries the same slot.
+
+After `cron.update_fence_grace_minutes` (default `60`) from the first held tick, dispatch
+resumes. If the update still blocks a job, the job fails and sends its usual alert. A worker
+refused before the ticker observes an update starts its own grace period at the first refusal.
+Set `cron.defer_during_update` to `false` to keep dispatching and treat refusals as failures.
+The ticker reads these settings when it starts serving the profile.
+
 **Per job.** A job can override the default with `catch_up`:
 
 ```bash

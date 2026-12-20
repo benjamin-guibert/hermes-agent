@@ -314,7 +314,7 @@ def _summarize_cron_failure_for_delivery(job: dict, error: str | None) -> str:
             skew = _detect_gateway_code_skew()
         except Exception:
             skew = None  # delivery must never die on a diagnostics probe
-        if skew is not None:
+        if skew is not None and not update_fence.update_evidence(text):
             boot_rev, disk_rev = skew
             message += (
                 f" Likely cause: the gateway is running stale code (booted "
@@ -526,7 +526,7 @@ from cron.jobs import (
     _ensure_cron_dir, advance_next_runs, claim_dispatch, claim_job_for_fire, fire_claim_fence,
     clear_run_claim, get_due_jobs, heartbeat_fire_claim, heartbeat_run_claim, mark_job_run,
     save_job_output, self_removal_delivery_allowed, self_removal_delivery_scope, use_cron_store)
-from cron import job_args as _job_args, store_health
+from cron import job_args as _job_args, store_health, update_fence
 from cron.execution_identity import enter_cron_execution, exit_cron_execution
 from cron.executions import (
     FIRER_FINISHED_STATES, _TERMINAL_STATES, HANDOFF_ADOPTION_GRACE_SECONDS, create_execution, finish_execution,
@@ -2654,7 +2654,7 @@ def run_one_job(
     """Run ONE due job end-to-end: execute → save output → deliver → mark. Shared by the built-in
     ticker and external providers' ``fire_due``; does NOT decide due-ness or acquire the initial
     claim (callers use the store CAS) but keeps it alive. True if processed (a job failure is
-    recorded via ``mark_job_run``), False only if processing raised. ``cancel_event``: optional
+    recorded via ``mark_job_run``), False on a deferral or processing error. ``cancel_event``: optional
     transport-level cancel (dashboard drain)."""
     # Every gateway path (built-in scheduler, external providers, and direct
     # API fires) crosses this seam.  Ensure the detached worker has a durable
@@ -2682,6 +2682,9 @@ def run_one_job(
 
                 if record_unknown_worker_outcome(job, error=str(handoff_error), adapters=adapters, loop=loop):
                     return True
+            error = update_fence.dispatch_failure(job, handoff_error, error)
+            if error is None:
+                return False
             logger.error("Job '%s': %s", job["id"], error)
             claim = job.get("fire_claim")
             owner = str(claim.get("by") or "") if isinstance(claim, dict) else ""
@@ -2712,10 +2715,9 @@ def run_one_job(
                     delivery_outcome=delivery_outcome)
             return True
         if handed_off:
-            from cron.scheduler_worker_failure import record_unknown_worker_outcome
+            from cron.scheduler_worker_failure import finish_worker_handoff
 
-            record_unknown_worker_outcome(job, adapters=adapters, loop=loop)
-            return True
+            return finish_worker_handoff(job, adapters=adapters, loop=loop)
     if extra_prompt is None:
         # Gateway-forwarded manual run stamps its prompt on the job via trigger_job; the fire that
         # consumes the manual occurrence picks it up here. Single-fire: mark_job_run clears it.
@@ -3195,10 +3197,10 @@ def _run_one_job_body(
             "execution_id": execution_id}
         if fence.cancel_event is not None:
             _run_kwargs["cancel_event"] = fence.cancel_event
-        outcome = _run_job_unless_cancelled(
-            run_job, job, _run_kwargs, _teardown_deferred, fence, execution_id, fire_owner)
-        if outcome is None:  # an operator cancel stopped it and is already booked
-            return True
+        processed, outcome = update_fence.run_or_defer(job, lambda: _run_job_unless_cancelled(
+            run_job, job, _run_kwargs, _teardown_deferred, fence, execution_id, fire_owner))
+        if outcome is None:  # cancellation or deferral already booked
+            return processed
         success, output, final_response, error = outcome
 
         if _fire_claim_ownership_lost():
@@ -3270,10 +3272,6 @@ def _run_one_job_body(
             give_up_execution(execution_id, reason=reason)
             logger.error("Cron %s paused with unverified admission: %s", job["id"], e)
             return False
-        # BaseException, not Exception: CancelledError/KeyboardInterrupt/SystemExit propagate here.
-        # Without mark_job_run(False) a finite one-shot is wedged: claim_dispatch consumed
-        # repeat.completed but last_run_at is never written. Record first, then re-raise
-        # non-Exception. Owner fencing still applies.
         # BaseException, not Exception (#73973): the inner run_job handler re-raises CancelledError /
         # KeyboardInterrupt / SystemExit after agent teardown, and none of those are Exception subclasses.
         # If they escape without mark_job_run(False), a finite one-shot is left wedged — claim_dispatch()
@@ -3665,10 +3663,7 @@ def _launch_external_cron_worker(job: dict) -> bool:
                     "system-level service install, run `sudo loginctl enable-linger <gateway-user>`; "
                     "the next fire dispatches without scope isolation."
                 )
-            raise RuntimeError(
-                f"cron external worker exited before ownership acknowledgement "
-                f"(exit {returncode}){stderr_tail}"
-            )
+            update_fence.raise_early_exit(execution_id, returncode, stderr_tail)
         time.sleep(0.05)
 
     # The child may have adopted the durable row just before publishing its
@@ -3789,7 +3784,7 @@ def _run_external_worker_payload(payload_path: Path, ack_path: Path) -> bool:
                 # retain fd 2's pathname until the waiter consumes the traceback.
                 with contextlib.suppress(OSError):
                     ack_path.with_suffix(".stderr").unlink(missing_ok=True)
-                return completed
+                return completed or (get_execution(execution_id) or {}).get("status") == "skipped"
             finally:
                 if old_external_execution is None:
                     os.environ.pop("_HERMES_CRON_EXTERNAL_WORKER", None)
@@ -4087,7 +4082,7 @@ def _process_due_job(job: dict, adapters, loop, verbose: bool) -> bool:
     # CAS returns the persisted record; bool fallback only for older test doubles.
     claimed_job = dict(claimed) if isinstance(claimed, dict) else dict(job)
     claimed_job["execution_id"] = job["execution_id"]
-    claimed_job["_scheduled_instant"] = job.get("_scheduled_instant")
+    update_fence.prepare_claim(claimed_job, job)
     return run_one_job(claimed_job, adapters=adapters, loop=loop, verbose=verbose)
 
 
