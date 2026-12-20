@@ -119,6 +119,29 @@ async def test_redelivery_after_restart_is_answered_once_not_refused(tmp_path, m
 
 
 @pytest.mark.asyncio
+async def test_redelivery_of_a_turn_lost_mid_run_tells_the_chat_it_is_paused(tmp_path, monkeypatch):
+    """Killed mid-turn: the turn is ``unknown`` and never replayed (GW-10). The redelivery is that
+    admission, so the chat gets the pause notice naming the way out, not a generic refusal."""
+    from gateway.platforms.event import MessageEvent
+    from gateway.session_authority import admission_row
+    # The pause contract; with the switch on, boot settles the lost chat turn by itself.
+    (tmp_path / 'config.yaml').write_text('gateway:\n  messaging_auto_discard_lost_turns: false\n')
+    runner, adapter, sent, calls = await _gateway(tmp_path, monkeypatch)
+    source, receipt = await _admitted_before_crash(runner, adapter, started=True)
+    try:
+        second = await _restart(runner)
+        await adapter.handle_message(MessageEvent(text='hello', source=source, message_id=MESSAGE_ID))
+        await _settled(adapter, sent, calls, want=lambda: bool(sent))
+        rows = [admission_row(row) for row in second.persistence.admissions.list(
+            session_id=receipt.ref.session_id, pending_only=False)]
+    finally:
+        runner.session_store.close_all_db_handles()
+    assert calls == [], 'a turn lost mid-run is never replayed'
+    assert [row['status'] for row in rows] == ['unknown']
+    assert len(sent) == 1 and 'paused' in sent[0] and '/discard' in sent[0], sent
+
+
+@pytest.mark.asyncio
 async def test_redelivery_of_a_turn_lost_mid_run_is_told_once_and_never_paused(tmp_path, monkeypatch):
     """Killed mid-turn: the turn is never replayed (GW-10). The redelivery is that admission, a chat
     message: it settles interrupted and the chat is told once, never paused (#164405)."""
@@ -137,7 +160,7 @@ async def test_redelivery_of_a_turn_lost_mid_run_is_told_once_and_never_paused(t
     assert calls == [], 'a turn lost mid-run is never replayed'
     # The lost chat turn settles at recovery and the chat is told (#164405); the redelivery adds nothing.
     assert [(row['status'], row['outcome']) for row in rows] == [('terminal', 'interrupted')]
-    assert len(sent) == 1 and 'not be run again' in sent[0], sent
+    assert len(sent) == 1 and 'was not re-run' in sent[0], sent
     assert not [text for text in sent if '/discard' in text], sent
 
 
@@ -154,7 +177,10 @@ async def test_a_drain_refused_by_a_turn_boot_already_settled_runs_the_follower(
     source, receipt = await _admitted_before_crash(runner, adapter, started=True)
     sid = receipt.ref.session_id
     try:
-        booted = await initialize_session_authority(runner, profile_id=str(tmp_path), instance_id='booted')
+        # Leave this turn for the live drain so the stale-refusal race can still occur.
+        with monkeypatch.context() as boot:
+            boot.setattr('gateway.session_lost_chat_turn.settle_recovered_chat_turns', lambda *_: [])
+            booted = await initialize_session_authority(runner, profile_id=str(tmp_path), instance_id='booted')
         _wire(runner, adapter)
         hop, parked, release = asyncio.to_thread, asyncio.Event(), asyncio.Event()
 
@@ -181,7 +207,7 @@ async def test_a_drain_refused_by_a_turn_boot_already_settled_runs_the_follower(
     assert calls == ['FOLLOWUP'], 'the follower runs; the lost turn is never replayed'
     assert [(row['status'], row['outcome']) for row in rows] == [('terminal', 'interrupted'), ('terminal', 'completed')]
     assert not [text for text in sent if '/discard' in text], sent
-    assert len([text for text in sent if 'not be run again' in text]) == 1 and 'the answer' in sent, sent
+    assert len([text for text in sent if 'was not re-run' in text]) == 1 and 'the answer' in sent, sent
 
 
 @pytest.mark.asyncio

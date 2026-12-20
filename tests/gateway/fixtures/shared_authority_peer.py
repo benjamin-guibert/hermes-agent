@@ -100,7 +100,7 @@ async def probe():
     adapter.set_message_handler(runner._handle_message)
     source = SessionSource(platform=Platform.TELEGRAM, chat_id="fixture-chat", chat_type="dm", user_id="fixture-user")
     if os.environ.get('AUTHORITY_PROBE_MODE') == 'recover':
-        await recover_probe(runner, adapter, source, peer)
+        await recover_probe(runner, adapter, source, peer, paused="--pause" in sys.argv)
         return
     event = MessageEvent(text="MESSAGING_WARM", source=source, message_id="warm-1")
     await adapter.handle_message(event)
@@ -260,7 +260,9 @@ if __name__ == "__main__":
         f"model:\n  default: local-wire-stub\n  provider: custom\n  base_url: {base_url}\n"
         f"auxiliary:\n  title_generation:\n    enabled: false\nterminal:\n  cwd: {os.environ['HERMES_HOME']}\n"
         # The durable-FIFO proof needs queue semantics; interrupt mode redirects the running turn.
-        "display:\n  busy_input_mode: queue\n")
+        "display:\n  busy_input_mode: queue\n"
+        # The pause contract applies only with automatic settlement disabled.
+        + ("gateway:\n  messaging_auto_discard_lost_turns: false\n" if "--pause" in sys.argv else ""))
     status = 0
     try:
         asyncio.run(probe())

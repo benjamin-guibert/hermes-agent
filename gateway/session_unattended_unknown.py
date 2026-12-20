@@ -50,7 +50,8 @@ def is_chat_message(row) -> bool:
 
 
 def _settles_itself(row) -> bool:
-    return is_unattended(row) or is_chat_message(row)
+    from gateway.session_lost_chat_turn import is_chat_turn
+    return is_unattended(row) or (is_chat_message(row) and is_chat_turn(row))
 
 
 def _notice(group):
@@ -68,24 +69,29 @@ def _self_settling_unknown(records):
         if record.status == 'unknown':
             key = record.target_session_id, record.owner_epoch, record.generation
             groups.setdefault(key, []).append(admission_row(record))
-    return [(group[0], _notice(group)) for group in groups.values() if all(map(_settles_itself, group))]
+    # A mixed execution needs its chat row for the notice and the profile opt-out.
+    return [(next((row for row in group if not is_unattended(row)), group[0]), _notice(group))
+            for group in groups.values() if all(map(_settles_itself, group))]
 
 
-def settle_recovered_unattended(store, epoch) -> int:
-    """Boot recovery, right after ``admissions.recover`` fenced lost turns ``unknown`` and before
-    any FIFO is scheduled: settle every unattended one and warn about each person's lost turn that
-    stays a barrier. A chat message settles later, in its drain, once its adapter is connected to
-    tell the chat (``settle_unattended_unknown``). Synchronous; runs off the owner loop. *store* is
-    the profile's storage interface handle."""
-    from agent.turn_failure_copy import AUTOMATION_INTERRUPTED_NOTICE
-    from gateway.session_ingress_media import release_admission_media
-    from persistence.core.errors import AuthorityRefusal
+def recoverable_unknown(store, epoch):
     records = store.admissions.list_unknown()
     # A detached worker this owner could not verify keeps its execution out of every settlement: the
     # owner's re-check names that session and its remedy, and /discard is refused for it.
     held = {hold['admission_id'] for hold in store.worker_executions.detached_holds(epoch=epoch)}
     held_executions = {(r.target_session_id, r.owner_epoch, r.generation) for r in records if r.admission_id in held}
-    records = [r for r in records if (r.target_session_id, r.owner_epoch, r.generation) not in held_executions]
+    return [r for r in records if (r.target_session_id, r.owner_epoch, r.generation) not in held_executions]
+
+
+def settle_recovered_unattended(store, epoch) -> int:
+    """Boot recovery, right after ``admissions.recover`` fenced lost turns ``unknown`` and before
+    any FIFO is scheduled: settle every unattended one and warn about each person's lost turn that
+    stays a barrier. Chat turns are handled by the next recovery step or by the live drain. Synchronous; runs off the owner loop. *store* is
+    the profile's storage interface handle."""
+    from agent.turn_failure_copy import AUTOMATION_INTERRUPTED_NOTICE
+    from gateway.session_ingress_media import release_admission_media
+    from persistence.core.errors import AuthorityRefusal
+    records = recoverable_unknown(store, epoch)
     found = _self_settling_unknown(records)
     unattended = [row for row, notice in found if notice == AUTOMATION_INTERRUPTED_NOTICE]
     executions = {(row['target_session_id'], row['owner_epoch'], row['generation']) for row, _notice in found}
@@ -116,21 +122,12 @@ _NOTICE_SEND_TIMEOUT_S = 60.0
 
 
 async def _tell_chat(authority, ref, row, notice):
-    """Send *notice* to the chat the lost message came from. Best effort: the settlement already
-    committed (and its transcript says the same), so a failed send only costs the reminder."""
-    from gateway.platforms.event import MessageEvent
-    from gateway.session_envelope import restore_native_source
-    from gateway.session_ingress import _execution_scope, deliver_response
-    live = authority.sessions.get(ref.session_id)
+    """Record the winning settlement's line before sending through the current adapter."""
+    import asyncio
+    from gateway.session_lost_chat_turn import owe_line, send_lines
     try:
-        source = restore_native_source(row['payload'], authority.runner)
-        adapter = authority.runner._adapter_for_source(source)
-        if adapter is None or live is None:
-            logger.warning('Lost chat turn %s settled, but no connected adapter could tell its chat',
-                           row['admission_id'])
-            return
-        with await _execution_scope(authority, None):
-            await deliver_response(adapter, MessageEvent(text='', source=source), live.route, f'⚠️ {notice}')
+        owed = await asyncio.to_thread(owe_line, row)
+        await send_lines(authority.runner, [owed])
     except Exception:
         logger.warning('Lost chat turn %s settled, but telling its chat failed', row['admission_id'], exc_info=True)
 
@@ -229,6 +226,11 @@ async def settle_unattended_unknown(authority, ref) -> bool:
     settled = False
     for row, notice in _self_settling_unknown(rows):
         chat = not is_unattended(row)
+        if chat:
+            from gateway.session_lost_chat_turn import LOST_CHAT_TURN_NOTICE, auto_discard_enabled
+            if not await asyncio.to_thread(auto_discard_enabled, store):
+                continue
+            notice = LOST_CHAT_TURN_NOTICE
         try:
             # The single notice is scheduled from the shielded commit callback, with the committed
             # record, so cancelling this caller can never leave a settled turn with no notice.

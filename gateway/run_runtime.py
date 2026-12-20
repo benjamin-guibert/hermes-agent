@@ -238,7 +238,7 @@ def release_unknown_turn_markers(runner):
     admission recovered ``unknown`` (the owner died before its terminal commit) owes no reply, so
     its marker is cleared rather than ledgered as a delivery the FIFO never committed. A terminal
     admission keeps its marker: its persisted reply is ledgered and sent once, never re-run."""
-    from gateway.session_authorities import admission_owner, owner_scope
+    from gateway.session_authorities import owner_scope, release_uncommitted_markers
     from gateway.session_persistence import authority_persistence
     from persistence.core.errors import StoreUnavailable
     store = getattr(runner, 'session_store', None)
@@ -249,11 +249,8 @@ def release_unknown_turn_markers(runner):
             if (persistence := authority_persistence(authority)) is None:
                 raise StoreUnavailable(f'no storage handle for {authority.profile_id}')
             unknown = persistence.admissions.pending_targets(statuses=frozenset({'unknown'}))
-            if not unknown:
-                continue
-            for entry in store.list_sessions():
-                if entry.active_turn_token and admission_owner(authority, entry.session_id) in unknown:
-                    store.clear_turn_active(entry.session_key, entry.active_turn_token)
+            if unknown:
+                release_uncommitted_markers(authority, store, unknown)
 
 
 def _publish_served_set(runner):
@@ -788,6 +785,8 @@ async def recover_profile_native_sessions(runner, authority):
     # publication and task creation stay on the owner loop, under the same scope as the scan.
     with owner_scope(authority):
         _prime_recovered_egress(bindings)
+        from gateway.session_lost_chat_turn import send_owed_lines
+        await send_owed_lines(runner, authority)  # before the queued messages it announces run
         outcome = await authority.recover_native_sessions(bindings)
         outcome.update(dict.fromkeys(recover_detached_sessions(authority, pending - set(outcome)), 'detached'))
     for sid, verdict in outcome.items():

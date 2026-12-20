@@ -16,3 +16,8 @@ DISCORD_CARRY_DEFAULTS: dict[str, Any] = {
     "stop_replay": True,  # replay what a planned stop refused/dropped; skipped if the stop is >30 min old
     "reconnect_hold_inbound": True,  # inbound reaching the adapter a reconnect retired waits for its replacement
 }
+
+#: ``gateway.*``
+GATEWAY_CARRY_DEFAULTS: dict[str, Any] = {
+    "messaging_auto_discard_lost_turns": True,  # a person's lost turn in a messaging chat settles like /discard
+}

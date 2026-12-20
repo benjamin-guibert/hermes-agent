@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-STOPPED = 'restarted before it finished your last message'
+STOPPED = 'was not re-run'
 
 
 @asynccontextmanager
@@ -57,7 +57,10 @@ async def _crashed_chat(tmp_path, monkeypatch, chats=('42',), send=None):
             # Running when the process died.
             lost = dead.persistence.admissions.claim(epoch=dead.epoch, session_id=admitted[0].ref.session_id)
             rows[chat] = SimpleNamespace(lost=lost, follower=admitted[1], source=source)
-        booted = await initialize_session_authority(runner, profile_id=str(tmp_path), instance_id='booted')
+        # Exercise the live settlement path when boot could not settle the lost turn.
+        with monkeypatch.context() as boot:
+            boot.setattr('gateway.session_lost_chat_turn.settle_recovered_chat_turns', lambda *_: [])
+            booted = await initialize_session_authority(runner, profile_id=str(tmp_path), instance_id='booted')
         yield runner, booted, rows, sent
     finally:
         runner.session_store.close_all_db_handles()
@@ -81,7 +84,7 @@ async def test_a_crash_lost_chat_turn_settles_at_boot_tells_the_chat_once_and_it
         row = booted.persistence.admissions.get(admission_id=chat.lost.admission_id)
         assert (row.status, row.outcome) == ('terminal', 'interrupted')
         notices = [text for _, text in sent if STOPPED in text]
-        assert len(notices) == 1 and 'not be run again' in notices[0] and 'partly run' in notices[0], sent
+        assert len(notices) == 1 and 'restart' in notices[0] and 'Newer messages' in notices[0], sent
         follower = booted.persistence.admissions.get(admission_id=chat.follower.admission_id)
         sid = chat.lost.target_session_id
         assert follower.status == 'queued' and {o[sid] for o in outcomes} == {'ready'}

@@ -37,6 +37,15 @@ def test_messaging_then_authenticated_ws_reuses_live_agent(tmp_path):
 
 @pytest.mark.platforms("linux")
 def test_native_queue_survives_owner_kill_without_replaying_unknown(tmp_path):
+    _check_queue_recovery(tmp_path, paused=False)
+
+
+@pytest.mark.platforms("linux")
+def test_native_queue_survives_owner_kill_without_replaying_unknown_with_auto_discard_disabled(tmp_path):
+    _check_queue_recovery(tmp_path, paused=True)
+
+
+def _check_queue_recovery(tmp_path, *, paused):
     repo = Path(__file__).resolve().parents[2]
     home, state = tmp_path / 'home', tmp_path / 'state'
     home.mkdir()
@@ -45,6 +54,8 @@ def test_native_queue_survives_owner_kill_without_replaying_unknown(tmp_path):
     env.update(HOME=str(home), USERPROFILE=str(home), HERMES_HOME=str(state),
                PYTHONPATH=str(repo), PYTHONUNBUFFERED='1', AUTHORITY_PROBE_MODE='crash')
     command = [sys.executable, str(Path(__file__).parent / 'fixtures' / 'shared_authority_peer.py')]
+    if paused:
+        command.append('--pause')
     with (state / 'owner.log').open('w+') as log:
         child = subprocess.Popen(command, cwd=tmp_path, env=env, stdin=subprocess.DEVNULL,
                                  stdout=log, stderr=subprocess.STDOUT)
@@ -62,7 +73,7 @@ def test_native_queue_survives_owner_kill_without_replaying_unknown(tmp_path):
                 child.kill()
                 child.wait(timeout=10)
     env['AUTHORITY_PROBE_MODE'] = 'recover'
-    for expected_calls in (2, 0):  # the safe row, then the lost turn's follower (#164405)
+    for expected_calls in (1 if paused else 2, 0):  # Only the default runs the follower.
         result = subprocess.run(command, cwd=tmp_path, env=env, stdin=subprocess.DEVNULL,
                                 capture_output=True, text=True, timeout=70, check=False)
         assert result.returncode == 0, result.stdout + '\n' + result.stderr

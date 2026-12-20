@@ -147,8 +147,8 @@ async def probe(mode, peer):
             retained.write_bytes(original_bytes)
         result = await authority.recover_native_sessions([binding, (
             before['unknown_sid'], replace(source, chat_id='unknown-media'), adapter)])
-        # A chat message lost mid-turn settles at recovery (never replayed) instead of pausing (#164405).
-        assert result[before['unknown_sid']] == 'ready', result
+        paused = '--pause' in sys.argv
+        assert result[before['unknown_sid']] == ('unknown_execution' if paused else 'ready'), result
         task = authority.sessions[sid].task
         if task:
             await asyncio.wait_for(task, 35)
@@ -156,7 +156,11 @@ async def probe(mode, peer):
         assert after[0]['status'] == 'terminal' and after[0]['outcome'] == 'completed', after
         assert after[0]['payload'] == before['saved']['payload']
         lost = rows(before['unknown_sid'])[0]
-        assert (lost['status'], lost['outcome']) == ('terminal', 'interrupted'), lost
+        if paused:
+            assert lost['status'] == 'unknown', lost
+            assert Path(restore_native(lost['payload']).media_urls[0]).read_text() == 'ORIGINAL_DOCUMENT_BYTES'
+        else:
+            assert (lost['status'], lost['outcome']) == ('terminal', 'interrupted'), lost
         assert Path(restore_native(after[0]['payload']).media_urls[0]).read_text() == 'ORIGINAL_DOCUMENT_BYTES'
         if initial[0]['status'] != 'terminal':
             assert len(peer.requests) == 1, peer.requests
@@ -276,7 +280,9 @@ if __name__ == '__main__':
                       TELEGRAM_ALLOWED_USERS='fixture-user')
     Path(os.environ['HERMES_HOME'], 'config.yaml').write_text(
         f'model:\n  default: local-wire-stub\n  provider: custom\n  base_url: {base_url}\n'
-        f'auxiliary:\n  title_generation:\n    enabled: false\nterminal:\n  cwd: {os.environ["HERMES_HOME"]}\n')
+        f'auxiliary:\n  title_generation:\n    enabled: false\nterminal:\n  cwd: {os.environ["HERMES_HOME"]}\n'
+        # The pause contract applies only with automatic settlement disabled.
+        + ("gateway:\n  messaging_auto_discard_lost_turns: false\n" if "--pause" in sys.argv else ""))
     status = 0
     try:
         asyncio.run(probe(sys.argv[1], peer))
