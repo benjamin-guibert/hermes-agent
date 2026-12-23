@@ -81,6 +81,7 @@ A flag lasts for one launch. API keys and other secrets are variables, not setti
 | `agent.max_verify_nudges` | `3` |  |  | [Event Hooks](../user-guide/features/hooks.md) |
 | `agent.offline_wait_minutes` | `360` |  |  | [Hermes Agent Configuration](../user-guide/configuration.mdx) |
 | `agent.parallel_tool_call_guidance` | `true` |  |  | [Advanced settings](./advanced-settings.md) |
+| `agent.pre_verify_all_replies` | `false` |  |  | [Event Hooks](../user-guide/features/hooks.md) |
 | `agent.reasoning_echo` | `false` |  |  | [Advanced settings](./advanced-settings.md) |
 | `agent.reasoning_overrides` | empty |  |  | [Hermes Agent Configuration](../user-guide/configuration.mdx) |
 | `agent.reconnect_attention_after` | `7200` |  |  | [Hermes Agent Configuration](../user-guide/configuration.mdx) |
