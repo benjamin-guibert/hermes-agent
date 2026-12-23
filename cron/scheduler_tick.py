@@ -7,6 +7,7 @@ import time
 
 from cron import store_health
 from cron.constants import is_recurring
+from cron.missed_runs import collect_catch_ups
 
 logger = logging.getLogger("cron.scheduler")
 
@@ -137,7 +138,8 @@ def _tick_admitted(
         except Exception as _wt_exc:
             _sched.logger.debug("Worktree maintenance dispatch failed: %s", _wt_exc)
 
-        due_jobs = _sched.get_due_jobs()
+        with collect_catch_ups() as catch_ups:
+            due_jobs = _sched.get_due_jobs()
         _sched._sweep_stale_inflight_for_tick(due_jobs)
         if headless:
             from cron.scheduler_gateway_gate import refuse_agent_jobs_without_gateway
@@ -181,7 +183,12 @@ def _tick_admitted(
                 _max_workers if _max_workers else "unbounded")
 
         def _process_job(job: dict) -> bool:
-            return _sched._process_due_job(job, adapters, loop, verbose)
+            processed = _sched._process_due_job(job, adapters, loop, verbose)
+            if report := catch_ups.get(job["id"]):
+                record = _sched.get_execution(job["execution_id"])
+                if record and record["status"] != "skipped":
+                    report()
+            return processed
 
         # Persistent pool, non-blocking dispatch. Already-running jobs are skipped; mark_job_run
         # re-arms next_run_at on completion, so no catch-up queue is needed.

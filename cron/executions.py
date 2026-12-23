@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -38,12 +39,14 @@ HANDOFF_ADOPTION_GRACE_SECONDS = 30.0
 # Floor for the live-owner stale-claim bound (#115692); see _live_owner_stale_after_seconds.
 LIVE_OWNER_STALE_CLAIM_FLOOR_SECONDS = 7200.0
 # ``cancelled``: an operator stopped the run (``hermes cron cancel``, removing the job mid-run).
+# ``skipped``: no work started and the occurrence is still due.
 # ``missed``: never started — one row books every occurrence the scheduler skipped past.
-_TERMINAL_STATES = ("completed", "failed", "unknown", "cancelled", "missed")
-_STATUS_CHECK = "('claimed','running','completed','failed','unknown','cancelled','missed')"
+_TERMINAL_STATES = ("completed", "failed", "unknown", "cancelled", "missed", "skipped")
+_STATUS_LIST = re.compile(r"\bstatus\s+IN\s*\([^)]*\)", re.IGNORECASE)
+_STATUS_CHECK = "('claimed','running','completed','failed','unknown','cancelled','missed','skipped')"
 # Outcomes the attempt's own firer booked: receipt recovery, the external-worker waiter and the
 # dead-owner sweep must treat these as final, never replay or re-book them.
-FIRER_FINISHED_STATES = frozenset({"completed", "failed", "cancelled"})
+FIRER_FINISHED_STATES = frozenset({"completed", "failed", "cancelled", "skipped"})
 # Every write on this file waits out another writer this long before raising ``database is
 # locked``. The gateway and each restart-safe worker share the file, and a burst of synchronous
 # commits can hold the lock past ``open_db``'s 5 s default: the dispatch receipt then failed (the
@@ -118,24 +121,26 @@ def _initialize_schema(conn: sqlite3.Connection) -> None:
 
 
 def _widen_status_check(conn: sqlite3.Connection) -> None:
-    """Rebuild a ledger created before ``cancelled``/``missed`` existed: SQLite cannot alter a
+    """Rebuild a ledger created before ``skipped`` existed: SQLite cannot alter a
     CHECK constraint in place. Copies every column the old table has; runs once per file, and
     re-reads the schema under the write lock so two processes opening it together rebuild once."""
     def current_sql() -> Optional[str]:
         row = conn.execute(
             "SELECT sql FROM sqlite_master WHERE type='table' AND name='executions'").fetchone()
+        # Some legacy tables have no CHECK at all and already accept every status.
         return row[0] if row is not None else None
 
-    if "'missed'" in (current_sql() or "'missed'"):
+    sql = current_sql() or ""
+    if "'skipped'" in sql or not _STATUS_LIST.search(sql):
         return
     conn.commit()
     conn.execute("BEGIN IMMEDIATE")
     try:
-        old_sql = current_sql() or "'missed'"
-        if "'missed'" not in old_sql:
+        old_sql = current_sql() or "'skipped'"
+        if "'skipped'" not in old_sql:
             columns = ", ".join(r[1] for r in conn.execute("PRAGMA table_info(executions)"))
             conn.execute("ALTER TABLE executions RENAME TO executions_pre_widen")
-            conn.execute(old_sql.replace("'unknown')", "'unknown','cancelled','missed')", 1))
+            conn.execute(_STATUS_LIST.sub("status IN " + _STATUS_CHECK, old_sql, count=1))
             conn.execute(
                 f"INSERT INTO executions ({columns}) SELECT {columns} FROM executions_pre_widen")
             conn.execute("DROP TABLE executions_pre_widen")
@@ -263,7 +268,7 @@ def _prune_unlocked(conn: sqlite3.Connection) -> None:
     newest = ("julianday(finished_at) DESC, finished_at DESC, julianday(claimed_at) DESC, claimed_at DESC, id DESC")
     extra = conn.execute(
         f"""SELECT id, job_id FROM executions
-            WHERE status IN ('completed','failed','unknown','cancelled','missed')
+            WHERE status IN ('completed','failed','unknown','cancelled','missed','skipped')
             ORDER BY {newest} LIMIT -1 OFFSET ?""", (max(0, int(MAX_TERMINAL_EXECUTIONS)),)).fetchall()
     if not extra:
         return
@@ -274,7 +279,7 @@ def _prune_unlocked(conn: sqlite3.Connection) -> None:
     for job_id in {row["job_id"] for row in extra} & set(recurring):
         kept.update(row["id"] for row in conn.execute(
             f"""SELECT id FROM executions
-                WHERE job_id=? AND status IN ('completed','failed','unknown','cancelled','missed')
+                WHERE job_id=? AND status IN ('completed','failed','unknown','cancelled','missed','skipped')
                 ORDER BY {newest} LIMIT ?""", (job_id, RETAINED_PER_RECURRING_JOB)))
     conn.executemany("DELETE FROM executions WHERE id=?", [(row["id"],) for row in extra if row["id"] not in kept])
 
@@ -381,7 +386,7 @@ def mark_execution_running(execution_id: str) -> Optional[dict[str, Any]]:
 
 def finish_execution(
     execution_id: str, *, success: bool, error: Optional[str] = None,
-    delivery_outcome: Optional[str] = None, cancelled: bool = False,
+    delivery_outcome: Optional[str] = None, cancelled: bool = False, skipped: bool = False,
 ) -> Optional[dict[str, Any]]:
     """Write a terminal result once; terminal attempts cannot be rewritten.
 
@@ -390,6 +395,8 @@ def finish_execution(
     """
     now = _hermes_now().isoformat()
     status = "cancelled" if cancelled else ("completed" if success else "failed")
+    if skipped:
+        status = "skipped"
     detail = None if success else (str(error) if error else "unknown failure")
     if detail is not None:
         # executions.db is durable like jobs.json: scrub raw error text before it lands on disk.
@@ -400,10 +407,11 @@ def finish_execution(
         cur = conn.execute(
             """UPDATE executions
                SET status=?, finished_at=?, error=?, handoff_pending=0,
+                   started_at=CASE WHEN ? THEN NULL ELSE started_at END,
                    handoff_started_at=NULL, delivery_outcome=?
                WHERE id=? AND status IN ('claimed','running')
                  AND process_id=? AND pid=?""",
-            (status, now, detail, delivery_outcome, execution_id, *owner),
+            (status, now, detail, skipped, delivery_outcome, execution_id, *owner),
         )
         if cur.rowcount != 1:
             return None

@@ -452,6 +452,7 @@ A flag lasts for one launch. API keys and other secrets are variables, not setti
 | `cron.chronos.expected_audience` | empty |  |  | [Chronos Managed-Cron Contract](../developer-guide/chronos-managed-cron-contract.md) |
 | `cron.chronos.nas_jwks_url` | empty |  |  | [Chronos Managed-Cron Contract](../developer-guide/chronos-managed-cron-contract.md) |
 | `cron.chronos.portal_url` | `"https://portal.nousresearch.com"` |  |  | [Chronos Managed-Cron Contract](../developer-guide/chronos-managed-cron-contract.md) |
+| `cron.defer_during_update` | `true` |  |  | [Scheduled Tasks (Cron)](../user-guide/features/cron.md) |
 | `cron.delivery.notify` | `true` |  |  | [Scheduled Tasks (Cron)](../user-guide/features/cron.md) |
 | `cron.failure_repeat_alert_hours` | `6` |  |  | [Scheduled Tasks (Cron)](../user-guide/features/cron.md) |
 | `cron.max_parallel_jobs` | unset | `HERMES_CRON_MAX_PARALLEL` **(wins)** |  | [Scheduled Tasks (Cron)](../user-guide/features/cron.md) |
@@ -467,6 +468,7 @@ A flag lasts for one launch. API keys and other secrets are variables, not setti
 | `cron.require_restart_safe_scope` | `false` |  |  | [Nix & NixOS Setup](../getting-started/nix-setup.md) |
 | `cron.script_timeout_seconds` | `3600` | `HERMES_CRON_SCRIPT_TIMEOUT` **(wins)** |  | [Environment Variables](./environment-variables.md) |
 | `cron.session_db_timeout_seconds` | `10` | `HERMES_CRON_SESSION_DB_TIMEOUT` **(wins)** |  | [Advanced settings](./advanced-settings.md) |
+| `cron.update_fence_grace_minutes` | `60` |  |  | [Scheduled Tasks (Cron)](../user-guide/features/cron.md) |
 | `cron.wrap_response` | `true` |  |  | [Scheduled Tasks (Cron)](../user-guide/features/cron.md) |
 
 ## curator [#curator]
