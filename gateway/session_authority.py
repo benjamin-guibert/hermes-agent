@@ -25,6 +25,7 @@ from gateway.run_inbound_reaped import evict_reaped_agent_off_loop
 from gateway.session_backfills.legacy_rows import backfill_compression_created_sources, backfill_legacy_session_owners
 from gateway.session_events import READ_THEN_LOCK_READS, Overtaken, SessionEvents
 from gateway import session_input_cancel, session_queue_hold
+from gateway.reply_handover import hand_over_orphaned_reply, take_orphan
 from gateway.session_live_listing import masked_pending, shown_before_read
 from gateway.session_pending_controls import PendingControls
 from gateway.reply_delivery import reconcile_local_replies
@@ -1919,6 +1920,9 @@ class SessionAuthority:
         waiter = self.waiters.pop(admission_id, None)
         if waiter is None or waiter.done():
             return
+        orphan = take_orphan(self, admission_id)
+        if orphan is not None:  # its adapter task was cancelled: no one awaits this waiter
+            hand_over_orphaned_reply(self, orphan, admission_id, response)
         waiter.set_result(response)
         if released is not None and not (self.runner._draining or self.retiring):
             with contextlib.suppress(TimeoutError):

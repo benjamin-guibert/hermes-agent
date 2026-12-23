@@ -9,6 +9,12 @@ import inspect
 from typing import Any
 
 
+def _split_post_delivery_entry(entry: Any) -> tuple[int | None, Any]:
+    """``(generation, callback)`` from a post-delivery slot; legacy bare callbacks have no
+    generation."""
+    return entry if isinstance(entry, tuple) and len(entry) == 2 else (None, entry)
+
+
 def turn_run_generation(event: Any) -> int | None:
     """The run generation stamped on one turn's own event (``_hmwa_prepare_turn``; on authority routes
     ``session_ingress._hand_over_turn_marker`` hands it to the event of the lifecycle that sends the
@@ -26,3 +32,16 @@ async def run_post_delivery_callback(callback: Any, timeout: float) -> None:
             result = callback()
             if inspect.isawaitable(result):
                 await asyncio.wait_for(result, timeout=timeout)
+
+
+_OWED_ELSEWHERE_ATTR = "_reply_owed_after_cancel"
+
+
+def mark_reply_owed_elsewhere(event: Any) -> None:
+    """The adapter task of *event* was cancelled while its turn's reply is still owed: the reply
+    hand-over (``gateway.reply_handover``), not that task, runs the turn's post-delivery callback."""
+    setattr(event, _OWED_ELSEWHERE_ATTR, True)
+
+
+def reply_owed_elsewhere(event: Any) -> bool:
+    return getattr(event, _OWED_ELSEWHERE_ATTR, False) is True
