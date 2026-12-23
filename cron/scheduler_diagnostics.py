@@ -33,8 +33,12 @@ def external_worker_stderr_tail(path: Path) -> str:
         return ""
     if not text:
         return ""
+    from cron.update_fence import WORKER_DIAGNOSTIC, enabled
     tail = hidden_tail(text, _WORKER_STDERR_TAIL_CHARS,
                        partial(redact_sensitive_text, force=True, redact_url_credentials=True))
     if len(text) > _WORKER_STDERR_TAIL_CHARS:
         tail = "…" + tail
+        # The bootstrap warning precedes a traceback that can fill the entire tail.
+        if WORKER_DIAGNOSTIC in text and WORKER_DIAGNOSTIC not in tail and enabled():
+            tail = WORKER_DIAGNOSTIC + "; " + tail
     return f"; worker stderr: {tail}"

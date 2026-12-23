@@ -14,6 +14,10 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
 
+from cron import scheduler_preflight
+from cron.jobs import use_cron_store
+from hermes_constants import reset_hermes_home_override, set_hermes_home_override
+
 logger = logging.getLogger(__name__)
 
 # Cap for exponential tick backoff during fd exhaustion (interval doubled per failure).
@@ -118,8 +122,6 @@ def routed_profile_fire(home=None) -> bool:
 @contextlib.contextmanager
 def _profile_cron_scope(home):
     """Scope the calling thread to one profile's home + cron store for the block."""
-    from cron.jobs import use_cron_store
-    from hermes_constants import set_hermes_home_override, reset_hermes_home_override
 
     # Record per-profile heartbeat after each tick cycle. Distinguish a COMPLETED cycle (``_tick_error``
     # unset) — where each profile's beat reflects its own outcome, so a yielding profile does not darken
@@ -321,7 +323,6 @@ def profile_delivery_adapters(
     the launch profile's (``None`` or *default_profile*) are *adapters*; any other profile uses its
     OWN, never the launch profile's (wrong bot). On a platform it has no bot on, a profile may ride
     the launch adapters only for targets an exact enabled route maps to it; else delivery fails closed."""
-    from cron.scheduler_preflight import cron_delivery_adapters
 
     if profile_name is None or profile_name == default_profile:
         return adapters
@@ -335,7 +336,7 @@ def profile_delivery_adapters(
     else:
         def owned() -> Any:
             return profile_bot_platforms.get(profile_name)
-    return cron_delivery_adapters(own, owned, adapters)
+    return scheduler_preflight.cron_delivery_adapters(own, owned, adapters)
 
 
 def _misfire_grace_minutes() -> float:
@@ -557,7 +558,8 @@ class InProcessCronScheduler(CronScheduler):
         from cron.jobs import clear_ticker_error, record_ticker_error, record_ticker_heartbeat
         from cron.scheduler_ownership import register_ticked_homes
         from hermes_constants import get_process_hermes_home
-        from cron.dispatch_hold import note_dispatching, note_held
+        from cron.dispatch_hold import note_held
+        from cron.update_fence import UpdateHold
 
         logger.info("In-process cron scheduler started (interval=%ds)", interval)
 
@@ -578,6 +580,7 @@ class InProcessCronScheduler(CronScheduler):
 
         # Single-profile ticker: the launch home is the only home this process owns cron for.
         register_ticked_homes([get_process_hermes_home()])
+        update = UpdateHold()
 
         # Startup recovery and the initial heartbeat run before the guarded loop; a broken
         # store here must not take the whole ticker thread down (#111010) — the loop's own
@@ -605,9 +608,9 @@ class InProcessCronScheduler(CronScheduler):
                 if can_dispatch is not None and not can_dispatch():
                     logger.debug("Cron dispatch paused while gateway drains existing work")
                     note_held()
-                else:
-                    note_dispatching()
-                    cron_tick(
+                elif not update.held():
+                    update.dispatch(
+                        cron_tick,
                         verbose=False, adapters=adapters, loop=loop, sync=False,
                         can_dispatch=can_dispatch,
                     )
@@ -660,8 +663,8 @@ class InProcessCronScheduler(CronScheduler):
         from cron.scheduler import CronTickYielded, _is_fd_exhaustion
         from cron.jobs import clear_ticker_error, record_ticker_error, record_ticker_heartbeat
         from cron.scheduler_ownership import register_ticked_homes
-        from cron.dispatch_hold import note_dispatching, note_held_profiles
-        from cron.scheduler_preflight import primary_routes_pass
+        from cron.dispatch_hold import note_held_profiles
+        from cron.update_fence import UpdateHold
 
         initial_homes = _existing_profile_homes(profile_homes)
         register_ticked_homes([_profile_entry(entry)[1] for entry in initial_homes])
@@ -672,6 +675,8 @@ class InProcessCronScheduler(CronScheduler):
             " (re-enumerated every cycle)" if callable(profile_homes) else "",
         )
 
+        updates = {}
+
         def tick_adapters_for(profile_name):
             return profile_delivery_adapters(
                 profile_name, adapters=adapters, default_profile=default_profile,
@@ -680,12 +685,16 @@ class InProcessCronScheduler(CronScheduler):
         def tick_profiles(cycle_homes, profile_errors) -> BaseException | None:
             """Tick served profiles against the same primary route snapshot (#138105)."""
             cycle_exc: BaseException | None = None
-            with primary_routes_pass():
+            with scheduler_preflight.primary_routes_pass():
                 for _pname, home in cycle_homes:
                     try:
                         with _profile_cron_scope(home):
-                            note_dispatching()
-                            cron_tick(
+                            if home not in updates:
+                                updates[home] = UpdateHold()
+                            if updates[home].held():
+                                continue
+                            updates[home].dispatch(
+                                cron_tick,
                                 verbose=False, adapters=tick_adapters_for(_pname), loop=loop,
                                 sync=False, can_dispatch=can_dispatch,
                             )
@@ -708,6 +717,7 @@ class InProcessCronScheduler(CronScheduler):
             _, home = _profile_entry(entry)
             try:
                 with _profile_cron_scope(home):
+                    updates[home] = UpdateHold()
                     recovered = self.recover_interrupted()
                     if recovered:
                         logger.warning(
@@ -739,6 +749,7 @@ class InProcessCronScheduler(CronScheduler):
                 if profile_gate is not None:
                     enumerated = [(name, home) for name, home in enumerated if profile_gate(name, home)]
                 cycle_homes = enumerated
+                updates = {home: updates[home] for _, home in cycle_homes if home in updates}
                 # Republish the owned set BEFORE any tick: the per-profile yield gate asks
                 # "do I own cron for this home?" and a profile added or gated out this cycle
                 # must be reflected in that answer, not one cycle late.
