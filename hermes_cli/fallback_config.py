@@ -230,9 +230,11 @@ def get_fallback_chain(config: dict[str, Any] | None) -> list[dict[str, Any]]:
 def apply_fallback_chain_to_agent(agent: Any, chain: list | None) -> None:
     """Keep a cached agent's fallback chain aligned with current config.
 
-    Skips the rewrite while a cooldown holds the agent on an activated fallback provider
-    (``restore_primary_runtime`` owns that lifecycle); otherwise replaces the chain so
-    mid-uptime ``fallback_providers`` edits apply without a restart.
+    Skips the rewrite while a cooldown holds the agent on an activated fallback provider that the
+    new chain still lists (``restore_primary_runtime`` owns that lifecycle); otherwise replaces
+    the chain so mid-uptime ``fallback_providers`` edits apply without a restart. A fallback the
+    new chain drops is never kept: its next turn starts on the primary (``fallback_left_chain``),
+    while a turn already running keeps its route.
 
     When primary is active (or cooldown expired), replace the chain so mid-uptime ``fallback_providers``
     edits take effect without requiring a gateway restart (#60955).
@@ -245,7 +247,9 @@ def apply_fallback_chain_to_agent(agent: Any, chain: list | None) -> None:
     new_chain = list(chain or [])
     rate_limited_until = getattr(agent, "_rate_limited_until", 0) or 0
     if getattr(agent, "_fallback_activated", False) and rate_limited_until > hermes_time.deadline_clock():
-        return
+        from agent.fallback_cooldown import fallback_left_chain  # lazy: this module loads before any agent
+        if not fallback_left_chain(agent, new_chain):
+            return
     old_chain = list(getattr(agent, "_fallback_chain", []) or [])
     agent._fallback_chain = new_chain
     agent._fallback_model = new_chain[0] if new_chain else None
