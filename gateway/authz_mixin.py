@@ -827,20 +827,22 @@ class GatewayAuthorizationMixin:
         # guard: Slack Workflow Builder posts arrive as subtype=bot_message with user=None. The YAML rung
         # is what a secondary profile has: its config is never bridged into the process env. No entry
         # (plugin not loaded) = no bypass: fails closed.
-        if getattr(source, "is_bot", False):
-            # Idempotent: the env name lives on the plugin's entry, so a runner that never ran the
-            # config passes (which discover) must still see it rather than silently deny.
+        return bool(getattr(source, "is_bot", False)) and self._bot_sender_allowed(source)
+
+    def _bot_sender_allowed(self, source: SessionSource) -> bool:
+        # Idempotent: the env name lives on the plugin's entry, so a runner that never ran the
+        # config passes (which discover) must still see it rather than silently deny.
+        with contextlib.suppress(Exception):
+            from hermes_cli.plugins import discover_plugins
+            discover_plugins()
+        allow_bots_var = authz_field(source.platform.value, "allow_bots_env", _registry_entry(source.platform)) or ""
+        if allow_bots_var:
+            extra = {}
             with contextlib.suppress(Exception):
-                from hermes_cli.plugins import discover_plugins
-                discover_plugins()
-            allow_bots_var = authz_field(source.platform.value, "allow_bots_env", _registry_entry(source.platform)) or ""
-            if allow_bots_var:
-                extra = {}
-                with contextlib.suppress(Exception):
-                    extra = self._adapter_extra_for_source(source)
-                mode = str(_extra_or_secret(extra, "allow_bots", allow_bots_var, "none")).lower().strip()
-                if mode in {"mentions", "all"}:
-                    return True
+                extra = self._adapter_extra_for_source(source)
+            mode = str(_extra_or_secret(extra, "allow_bots", allow_bots_var, "none")).lower().strip()
+            if mode in {"mentions", "all"}:
+                return True
         return False
 
     def _legacy_telegram_chat_grant(self, source, group_user_allowlist: str) -> bool:
