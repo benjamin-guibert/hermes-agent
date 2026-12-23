@@ -33,6 +33,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -145,9 +146,13 @@ def _pid_alive(pid: int) -> bool:
     if pid <= 0:
         return False
     try:
+        if probe := _active_probe.get():
+            return probe.pid_alive(pid)
         from hermes_cli._early_recovery import _pid_is_running
         return _pid_is_running(pid)
     except Exception as exc:
+        if _active_probe.get() is not None:
+            raise
         logger.debug("Could not probe pid %s: %s", pid, exc)
         return False
 
@@ -723,10 +728,36 @@ def _release_decision(raw: bytes, world: _World | None = None) -> tuple[str, byt
     return "keep", None
 
 
+@dataclass(frozen=True)
+class UpdateProbe:
+    """Bind the ticker's boot-time readers and surface probe errors to that caller only.
+
+    The ordinary launcher must still work in a partial checkout and treat unreadable locks
+    conservatively. Do not make its early-recovery imports mandatory at module load.
+    """
+
+    marker: Path
+    pid_alive: Callable[[int], bool]
+
+    def in_progress(self) -> bool:
+        token = _active_probe.set(self)
+        try:
+            return update_in_progress()
+        finally:
+            _active_probe.reset(token)
+
+
+_active_probe: ContextVar[UpdateProbe | None] = ContextVar("active_update_probe", default=None)
+
+
 def _read_bytes(path: Path) -> bytes | None:
     try:
         return path.read_bytes()
+    except FileNotFoundError:
+        return None
     except OSError:
+        if _active_probe.get() is not None:
+            raise
         return None
 
 
@@ -929,7 +960,8 @@ def read_live_update(*, path: Path | None = None, install_root: Path | str | Non
     (``update_in_progress`` ORs :func:`checkout_lock_held`; ``UpdateLock.acquire`` /
     ``acquire_checkout`` take it), so a live update is never joined or raced through this answer.
     """
-    marker = path or update_marker_path()
+    probe = _active_probe.get()
+    marker = path or (probe.marker if probe else update_marker_path())
     try:
         # "live" from the locked recheck = a claim replaced our dead snapshot: judge that claim
         # rather than answer "clear" (F2) — a marker-only claim has no checkout lease to OR in.
@@ -947,6 +979,8 @@ def read_live_update(*, path: Path | None = None, install_root: Path | str | Non
             if verdict != "live":
                 break
     except Exception as exc:  # health: allow BLE001 -- never raises: fails open on the marker only; the kernel lock guards (doc)
+        if _active_probe.get() is not None:
+            raise
         logger.debug("Could not judge update marker %s: %s", marker, exc)
     return None
 
@@ -1475,10 +1509,14 @@ def checkout_lock_held(install_root: Path | str | None = None) -> bool:
     except FileNotFoundError:
         return False
     except OSError:
+        if _active_probe.get() is not None:
+            raise
         return True
     try:
         return not _try_shared_lock(fd)
     except OSError:
+        if _active_probe.get() is not None:
+            raise
         return False
     finally:
         os.close(fd)

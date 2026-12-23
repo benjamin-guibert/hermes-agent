@@ -1728,6 +1728,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
 
     "cron": {
+        "defer_during_update": True, "update_fence_grace_minutes": 60,
         "catch_up_missed": True,  # False skips recurring misses beyond the local grace window.
         # Let cron-spawned agents use the cronjob toolset (the "cron-librarian" pattern). Off by default:
         # policy-denied in cron to prevent unattended scheduling loops (messaging/clarify stay denied).
@@ -1743,8 +1744,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # cron.model > model.default (the main agent model). An unpinned job follows the main
         # model on every run; cron.model decouples the whole fleet from chat. "" = fall through.
         "model": "",
-        # Inference provider paired with cron.model (NOT the scheduler provider below). "" = resolve
-        # from global config.
+        # Inference provider paired with cron.model (NOT the scheduler provider below). "" = global config.
         "model_provider": "",
         # Cron SCHEDULER provider (WHEN a due job fires). "" = built-in in-process 60s ticker. Name
         # an installed provider (plugins/cron_providers/<name>/ or $HERMES_HOME/plugins/ <name>/),
