@@ -754,6 +754,7 @@ A flag lasts for one launch. API keys and other secrets are variables, not setti
 | `gateway.messaging_auto_discard_lost_turns` | `true` |  |  | [Messaging Gateway](../user-guide/messaging/index.md) |
 | `gateway.multiplex_profiles` | `true` |  |  | [Hermes Agent Configuration](../user-guide/configuration.mdx) |
 | `gateway.platform_connect_timeout` | `30` | `HERMES_GATEWAY_PLATFORM_CONNECT_TIMEOUT` **(wins)** |  | [Environment Variables](./environment-variables.md) |
+| `gateway.plugin_injection_bot_origin` | `true` |  |  | [Plugins](../user-guide/features/plugins.md) |
 | `gateway.process_notice_replay` | `true` |  |  | [Messaging Gateway](../user-guide/messaging/index.md) |
 | `gateway.profile_routes` | empty |  |  | [Kanban (Multi-Agent Board)](../user-guide/features/kanban.md) |
 | `gateway.respawn_storm.max_starts` | `5` | `HERMES_GATEWAY_MAX_STARTS` **(wins)** |  | [Environment Variables](./environment-variables.md) |

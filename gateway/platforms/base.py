@@ -2165,7 +2165,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, GroupAccessGrants, ABC):
         self._authorization_check = callback
 
     def _is_sender_authorized(self, user_id: Optional[str], chat_type: Optional[str] = None,
-                              chat_id: Optional[str] = None, *, is_bot: bool = False,
+                              chat_id: Optional[str] = None, *, is_bot: Optional[bool] = False,
                               thread_id: Optional[str] = None) -> Optional[bool]:
         """True/False from the registered check, or None when no check exists ("trust unknown",
         legacy). ``is_bot``/``thread_id`` are forwarded as keywords only when set so legacy
