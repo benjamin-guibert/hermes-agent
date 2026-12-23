@@ -195,6 +195,10 @@ def publish_work_count(authority):
 
 
 def persist_work_count(authority, _task=None):
+    persist_runner_work_count(getattr(authority, 'runner', None))
+
+
+def persist_runner_work_count(runner):
     """Re-publish the runner's in-flight count when owner work it counts (a drain, a tracked
     mutation, a mailbox operation) ends: the agent-slot release that last wrote
     ``gateway_state.json`` ran while that work was still live, so without this write the
@@ -203,7 +207,6 @@ def persist_work_count(authority, _task=None):
     (#160731): on the owner loop, an end within ``WORK_COUNT_PUBLISH_S`` of the publish this
     function made waits for one publish at the end of that window, so after an end the published
     count trails the live one by at most that long."""
-    runner = getattr(authority, 'runner', None)
     persist = getattr(runner, '_persist_active_agents', None)
     if runner is None or persist is None:
         return
@@ -220,7 +223,7 @@ def persist_work_count(authority, _task=None):
     def close_window():
         runner._work_count_window = None
         if runner.__dict__.pop('_work_count_changed', False):
-            persist_work_count(authority)
+            persist_runner_work_count(runner)
     runner._work_count_window = loop
     loop.call_later(WORK_COUNT_PUBLISH_S, close_window)
 

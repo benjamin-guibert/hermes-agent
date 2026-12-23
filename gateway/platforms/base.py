@@ -440,6 +440,7 @@ from gateway.platforms.base_exec_approval import (  # approval_kind(_scope) / is
     approval_expired_text, approval_kind, is_schedule_kind, is_prose_kind, approval_timeout_seconds, approval_kind_scope, ea_action_labels, ea_default_reason_text, ea_header_text, ea_key, ea_t,
     ea_reason_label_text, ea_smart_deny_line_text, exec_approval_cmd_budget, format_approval_deadline_line,
     card_shows_whole_command, code_fence, render_exec_approval, ExecApprovalPrompt)
+from gateway.final_delivery_claims import release_final_delivery
 from gateway.platforms.base_streaming_tts import (
     AudioFormat, StreamingTTSHandle, streaming_tts_should_skip_whole_file, streaming_tts_turn_key)
 from agent.secret_scope import is_multiplex_active
@@ -4045,8 +4046,8 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, GroupAccessGrants, ABC):
         return bool(text) and await ledger_attempted(self, event, session_key, text, error)
 
     async def _release_turn_marker(self, event: MessageEvent) -> None:
-        """Clear the crash marker handed to this delivery lifecycle only once the final reply is ledgered or
-        nothing more is owed (no kill leaves a persisted reply with neither), then wake the drain. Idempotent."""
+        """Clear the crash marker handed to this delivery lifecycle only once the final reply is ledgered or nothing more is owed (no kill leaves a persisted reply with neither), then wake the drain; drop a final-delivery claim no send took over. Idempotent."""
+        release_final_delivery(event)
         if (getattr(event, "_turn_marker_handoff", False) and getattr(event, "_gateway_active_turn_token", None)
                 and self.gateway_runner is not None):
             await self.gateway_runner._clear_durable_active_turn(event)
