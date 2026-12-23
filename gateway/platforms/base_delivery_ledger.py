@@ -6,13 +6,50 @@ Calls go through the adapter's ``_record_delivery_obligation`` / ``_finalize_del
 methods so a subclass (the local session adapter) can opt out of ledgering.
 """
 import asyncio
+from contextlib import contextmanager
+
+from gateway.platforms.event import current_reply_trigger
+import json
 import logging
 from typing import Any, Awaitable, Callable, Optional
 
 from gateway.final_delivery_claims import claim, take_claim
+from gateway.delivery_ledger import current_delivery_obligation, ledger_disabled
 from hermes_cli.observability.shared_metrics_gateway import stop_reply_clock
 
 logger = logging.getLogger("gateway.platforms.base")
+
+
+@contextmanager
+def final_reply_scope(adapter, event):
+    existing = current_reply_trigger.get()
+    if isinstance(existing, tuple) and len(existing) == 4 and existing[1] is asyncio.current_task():
+        yield
+        return
+    token = current_reply_trigger.set((getattr(event, "reply_trigger", None), asyncio.current_task(),
+                                       adapter._final_delivery_adapter(event.source), {}))
+    try:
+        yield
+    finally:
+        current_reply_trigger.reset(token)
+
+
+def registry_delivery_adapter(adapter: Any, source: Any) -> Any:
+    """The runner's CURRENT adapter for a new final-response send: a reconnect can swap the registry
+    adapter mid-task; an unsent final response belongs on the replacement transport, while message
+    IDs, edits and deletes stay owned by the old one (nothing is migrated)."""
+    from gateway.platforms.base import BasePlatformAdapter  # it imports this module
+    resolve = getattr(adapter.gateway_runner, "_delivery_adapter_for", None)
+    if not callable(resolve):
+        return adapter
+    try:
+        live_adapter = resolve(source)
+    except Exception:
+        logger.debug("[%s] Failed to resolve live adapter for final delivery", adapter.name, exc_info=True)
+        return adapter
+    if isinstance(live_adapter, BasePlatformAdapter) and live_adapter.platform == adapter.platform:
+        return live_adapter
+    return adapter
 
 
 async def ledger_bracket(adapter: Any, event: Any, session_key: str, text_content: str,
@@ -33,7 +70,11 @@ async def ledger_bracket(adapter: Any, event: Any, session_key: str, text_conten
         if obligation_id is None and held is not None:
             held.release()  # not ledgered (ledger off, a command reply): no boot resends it
             held = None
-        result = await send(delivery_adapter, obligation_id, send_metadata)
+        progress_scope = current_delivery_obligation.set((obligation_id, asyncio.current_task(), ledger_disabled))
+        try:
+            result = await send(delivery_adapter, obligation_id, send_metadata)
+        finally:
+            current_delivery_obligation.reset(progress_scope)
         if obligation_id is not None:
             await adapter._finalize_delivery_obligation(obligation_id, result, event, delivery_adapter)
     finally:
@@ -143,17 +184,24 @@ async def finalize_final_obligation(adapter: Any, obligation_id: str, result: An
     for good is settled: nothing is armed and no sweep picks it up."""
     try:
         from gateway.dead_targets import classify_dead_error
-        from gateway.delivery_ledger import is_reconnect_only, mark_delivered, mark_refused
+        from gateway.delivery_ledger import is_reconnect_only, mark_delivered, mark_refused, receipt_json
         if getattr(result, "success", False):
-            await asyncio.to_thread(mark_delivered, obligation_id)
+            raw = getattr(result, "raw_response", None)
+            if isinstance(raw, dict) and "chat_id" in raw:
+                receipt = {key: raw[key] for key in ("chat_id", "thread_id", "message_ids") if key in raw}
+                await asyncio.to_thread(mark_delivered, obligation_id, json.dumps(receipt))
+            else:
+                await asyncio.to_thread(mark_delivered, obligation_id)
             return
         error = str(getattr(result, "error", "") or "")
-        if await asyncio.to_thread(mark_refused, obligation_id, result, error):
+        raw = getattr(result, "raw_response", None) or {}
+        receipt = receipt_json(result) if raw.get("progress_contract") or raw.get("prevent_fallback") else None
+        if await asyncio.to_thread(mark_refused, obligation_id, result, error, receipt):
             return
         if is_reconnect_only(error):
             redeliver = getattr(
                 adapter.gateway_runner, "_redeliver_failed_obligations_for_platform", None)
-            live = adapter._final_delivery_adapter(event.source)
+            live = adapter._registry_delivery_adapter(event.source)
             if live is not delivery_adapter and callable(redeliver):
                 await redeliver(event.source.platform,
                                 profile=getattr(delivery_adapter, "_owner_profile", None))

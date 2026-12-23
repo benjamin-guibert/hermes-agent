@@ -604,7 +604,7 @@ def test_cron_does_not_queue_a_permanent_refusal_for_the_reconnect(ferry, monkey
         job={"id": "j1"}, platform=Platform("ferry"), platform_name="ferry", chat_id="c", thread_id=None,
         transport=None, pconfig=PlatformConfig(enabled=True), where="ferry:c", is_relay=False, notify_delivery=False,
         force_document=False, live_error="Not connected", live_retryable=True, standalone_in_flight=False,
-        mirror_this_target=False, mirror_text="", origin_user_id=None)
+        mirror_this_target=False, mirror_text="", origin_user_id=None, replay_blocked=False, delivery_receipt=None)
     errors: list[str] = []
     reached = scheduler_delivery._deliver_standalone(target, text, [], [], errors)
     assert errors and (bool(reached), bool(calls)) == (queued, queued)
