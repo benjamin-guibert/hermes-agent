@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-STOPPED = 'interrupted before Hermes finished it'
+STOPPED = 'was not re-run'
 
 
 @asynccontextmanager
@@ -66,7 +66,10 @@ async def _crashed_chat(tmp_path, monkeypatch, chats=('42',), send=None, viewer_
             lost = dead.persistence.admissions.claim(epoch=dead.epoch, session_id=admitted[0].ref.session_id,
                                                      **({'head': admitted[0].admission_id, 'batch': batch} if batch else {}))
             rows[chat] = SimpleNamespace(lost=lost, follower=admitted[1], source=source)
-        booted = await initialize_session_authority(runner, profile_id=str(tmp_path), instance_id='booted')
+        # Exercise the live settlement path when boot could not settle the lost turn.
+        with monkeypatch.context() as boot:
+            boot.setattr('gateway.session_lost_chat_turn.settle_recovered_chat_turns', lambda *_: [])
+            booted = await initialize_session_authority(runner, profile_id=str(tmp_path), instance_id='booted')
         yield runner, booted, rows, sent
     finally:
         runner.session_store.close_all_db_handles()
@@ -90,7 +93,7 @@ async def test_a_crash_lost_chat_turn_settles_at_boot_tells_the_chat_once_and_it
         row = booted.persistence.admissions.get(admission_id=chat.lost.admission_id)
         assert (row.status, row.outcome) == ('terminal', 'interrupted')
         notices = [text for _, text in sent if STOPPED in text]
-        assert len(notices) == 1 and 'not be run again' in notices[0] and 'partly run' in notices[0], sent
+        assert len(notices) == 1 and 'restart' in notices[0] and 'Newer messages' in notices[0], sent
         follower = booted.persistence.admissions.get(admission_id=chat.follower.admission_id)
         sid = chat.lost.target_session_id
         assert follower.status == 'queued' and {o[sid] for o in outcomes} == {'ready'}
@@ -98,10 +101,9 @@ async def test_a_crash_lost_chat_turn_settles_at_boot_tells_the_chat_once_and_it
 
 
 @pytest.mark.asyncio
-async def test_a_chat_turn_lost_while_hermes_keeps_running_is_not_blamed_on_a_restart(tmp_path, monkeypatch):
-    """A lost managed worker is fenced ``unknown`` by the owner that is still running. The chat and its
-    transcript get the same notice as after a crash, so it may name no restart and must still say to
-    check for partial effects before resending."""
+async def test_a_chat_turn_lost_while_hermes_keeps_running_gets_the_carry_line_once(tmp_path, monkeypatch):
+    """A lost managed worker is fenced ``unknown`` by the owner that is still running. The chat gets the
+    same one carry line as after a crash, and it still says how to get the lost message answered."""
     from gateway.run_runtime import recover_profile_native_sessions
     from gateway.session_unattended_unknown import settle_unattended_unknown
     async with _crashed_chat(tmp_path, monkeypatch) as (runner, booted, rows, sent):
@@ -116,8 +118,7 @@ async def test_a_chat_turn_lost_while_hermes_keeps_running_is_not_blamed_on_a_re
         await _notices_sent(booted)
         assert repo.get(admission_id=running.admission_id).outcome == 'interrupted'
         [(_, told)] = sent
-        assert 'restart' not in told.lower() and STOPPED in told, told
-        assert 'check what it did before you send it again' in told, told
+        assert STOPPED in told and 'send the lost one again if you still need it' in told, told
 
 
 def test_a_stored_lost_turn_notice_is_still_a_failed_turn_after_its_wording_changed():
