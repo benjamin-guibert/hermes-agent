@@ -49,6 +49,12 @@ async def test_discord_tool_long_reply_uses_file(monkeypatch, forum, attached):
         def __init__(self, **kwargs): pass
         async def __aenter__(self): return self
         async def __aexit__(self, *args): pass
+        def get(self, url, **kwargs):
+            data = {'id': url.rsplit('/', 1)[-1], 'type': 15 if forum and url.endswith('/111') else 0}
+            if url.endswith('/1111'):
+                data.update(type=11, thread_metadata={'archived': False})
+            read = AsyncMock(side_effect=[json.dumps(data).encode(), b''])
+            return nullcontext(SimpleNamespace(status=200, content=SimpleNamespace(read=read)))
         def post(self, url, **kwargs):
             calls.append(dict(kwargs, url=url))
             msg = {'id': str(len(calls)), 'attachments': [{'id': '42'}] if attached else []}
@@ -108,7 +114,7 @@ async def test_commentary_checks_cap_before_direct_send(platform, monkeypatch):
 async def test_caption_only_commentary_reuses_discord_forum_post(monkeypatch):
     from plugins.platforms.discord import adapter as dc
 
-    monkeypatch.setattr(dc, 'discord', SimpleNamespace(File=lambda path, filename: SimpleNamespace(filename=filename)))
+    monkeypatch.setattr(dc, 'discord', SimpleNamespace(Thread=type('Thread', (), {}), File=lambda path, filename: SimpleNamespace(filename=filename)))
     adapter = dc.DiscordAdapter(PlatformConfig(enabled=True, token='fake'))
     thread = SimpleNamespace(id=222, send=AsyncMock(return_value=SimpleNamespace(id=333)))
     starter = SimpleNamespace(thread=thread, message=SimpleNamespace(id=222, attachments=[]))

@@ -1,10 +1,29 @@
 """Candidate selection for resumed sessions, including Relay fronted platforms."""
+import asyncio
 import logging
 from typing import Any, Optional
 
 from gateway.config import Platform
+from gateway.outbound.operation import outbound_delivery_scope
 
 logger = logging.getLogger("gateway.run")
+
+
+async def send_recovered_native(adapter, row, content, metadata):
+    from gateway.delivery_ledger import (checkpoint_recovered_attempt, current_delivery_obligation,
+                                         get_delivery_receipt, guarded_progress_receipt)
+    receipt = await asyncio.to_thread(get_delivery_receipt, row["obligation_id"])
+    progress_scope = current_delivery_obligation.set((row["obligation_id"], asyncio.current_task()))
+    try:
+        with outbound_delivery_scope():
+            if row["platform"] == "discord" and receipt is not None and guarded_progress_receipt(receipt):
+                await asyncio.to_thread(checkpoint_recovered_attempt, row["obligation_id"], receipt)
+                resume = getattr(adapter, "resume_delivery_receipt", None)
+                return await resume(receipt) if callable(resume) else None
+            else:
+                return await adapter.send(chat_id=row["chat_id"], content=content, metadata=metadata)
+    finally:
+        current_delivery_obligation.reset(progress_scope)
 
 
 def resume_pending_candidates(runner: Any, platform: Optional[Platform] = None) -> Optional[list]:
