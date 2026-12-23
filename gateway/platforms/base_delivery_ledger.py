@@ -9,6 +9,7 @@ import asyncio
 import logging
 from typing import Any, Awaitable, Callable, Optional
 
+from gateway.final_delivery_claims import claim, take_claim
 from hermes_cli.observability.shared_metrics_gateway import stop_reply_clock
 
 logger = logging.getLogger("gateway.platforms.base")
@@ -20,15 +21,24 @@ async def ledger_bracket(adapter: Any, event: Any, session_key: str, text_conten
                          is_ephemeral_response: bool = False) -> "tuple[Any, Any]":
     """Use the current delivery adapter and ledger the routing used by the same send. A row saved
     without a send (``ledger_attempted``) resolves the same routing, or a relay replay of it
-    would have no tenant to send to."""
+    would have no tenant to send to. A ledgered send is active work until its row is marked
+    (``gateway.final_delivery_claims``), so a restart cannot stop it mid-send."""
     delivery_adapter = adapter._final_delivery_adapter(event.source)
     send_metadata = delivery_adapter._final_delivery_metadata(event.source, metadata or {})
-    obligation_id = await adapter._record_delivery_obligation(
-        event, session_key, text_content, delivery_adapter, is_ephemeral_response,
-        routing_metadata=send_metadata)
-    result = await send(delivery_adapter, obligation_id, send_metadata)
-    if obligation_id is not None:
-        await adapter._finalize_delivery_obligation(obligation_id, result, event, delivery_adapter)
+    held = take_claim(event) or claim(getattr(adapter, "gateway_runner", None), event.source, session_key)
+    try:
+        obligation_id = await adapter._record_delivery_obligation(
+            event, session_key, text_content, delivery_adapter, is_ephemeral_response,
+            routing_metadata=send_metadata)
+        if obligation_id is None and held is not None:
+            held.release()  # not ledgered (ledger off, a command reply): no boot resends it
+            held = None
+        result = await send(delivery_adapter, obligation_id, send_metadata)
+        if obligation_id is not None:
+            await adapter._finalize_delivery_obligation(obligation_id, result, event, delivery_adapter)
+    finally:
+        if held is not None:
+            held.release()
     return result, delivery_adapter
 
 
