@@ -23,7 +23,18 @@ def _peer(tmp_path, mode):
 
 @pytest.mark.platforms("linux")
 def test_accepted_media_survives_mutation_cleanup_and_owner_kill(tmp_path):
+    _check_media_recovery(tmp_path, paused=False)
+
+
+@pytest.mark.platforms("linux")
+def test_accepted_media_survives_mutation_cleanup_and_owner_kill_with_auto_discard_disabled(tmp_path):
+    _check_media_recovery(tmp_path, paused=True)
+
+
+def _check_media_recovery(tmp_path, *, paused):
     command, env, _repo, state = _peer(tmp_path, 'capture')
+    if paused:
+        command.append('--pause')
     with (state / 'owner.log').open('w+') as log:
         child = subprocess.Popen(command, cwd=tmp_path, env=env, stdin=subprocess.DEVNULL,
                                  stdout=log, stderr=subprocess.STDOUT)
@@ -41,7 +52,7 @@ def test_accepted_media_survives_mutation_cleanup_and_owner_kill(tmp_path):
                 child.kill()
                 child.wait(timeout=10)
     for calls in (1, 0):
-        command[-1] = 'recover'
+        command[2] = 'recover'
         result = subprocess.run(command, cwd=tmp_path, env=env, stdin=subprocess.DEVNULL,
                                 capture_output=True, text=True, timeout=60, check=False)
         assert result.returncode == 0, result.stdout + result.stderr
