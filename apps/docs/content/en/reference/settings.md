@@ -462,6 +462,7 @@ A flag lasts for one launch. API keys and other secrets are variables, not setti
 | `cron.preflight` | `true` |  |  | [Scheduled Tasks (Cron)](../user-guide/features/cron.md) |
 | `cron.proactive` | `true` |  |  | [Scheduled Tasks (Cron)](../user-guide/features/cron.md) |
 | `cron.provider` | empty |  |  | [CLI Commands Reference](./cli-commands.md) |
+| `cron.refuse_self_removal` | `true` |  |  | [Scheduled Tasks (Cron)](../user-guide/features/cron.md) |
 | `cron.require_restart_safe_scope` | `false` |  |  | [Nix & NixOS Setup](../getting-started/nix-setup.md) |
 | `cron.script_timeout_seconds` | `3600` | `HERMES_CRON_SCRIPT_TIMEOUT` **(wins)** |  | [Environment Variables](./environment-variables.md) |
 | `cron.session_db_timeout_seconds` | `10` | `HERMES_CRON_SESSION_DB_TIMEOUT` **(wins)** |  | [Advanced settings](./advanced-settings.md) |
