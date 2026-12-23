@@ -572,6 +572,15 @@ def _run_session_usage(job_id: str, execution_id: Optional[str]) -> dict[str, An
 
 
 _SOURCE_FAILED_DOC = re.compile(r"^\*\*Status:\*\* (?:script failed|monitor source failed)$", re.MULTILINE)
+def _completion_output_allowed(deliver, job):
+    if not deliver or deliver == "local":
+        return True
+    if job.get("last_delivery_unverified") or job.get("last_delivery_queued"):
+        return False
+    outcome = job.get("last_delivery_outcome")
+    if outcome is not None:
+        return outcome == "none"
+    return job.get("last_delivery_reached_none") is True
 
 
 def _manual_run_completion(
@@ -599,7 +608,7 @@ def _manual_run_completion(
     excerpt = None
     if not deliver or deliver == "local":
         excerpt = _latest_job_output_excerpt(job_id)
-    elif (execution_id and refreshed.get("last_delivery_reached_none")
+    elif (execution_id and _completion_output_allowed(deliver, refreshed)
           and refreshed.get("last_delivery_reached_none_execution_id") == execution_id):
         excerpt = _latest_job_output_excerpt(job_id, execution_id=execution_id)
     # The newest saved file can be a failed script or monitor run's, this run's or (after a

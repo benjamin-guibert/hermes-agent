@@ -172,12 +172,16 @@ def _warnings(monkeypatch, on: bool) -> None:
 ])
 async def test_discord_upload_failure_says_everything_once(failure, warnings_on, shown, monkeypatch):
     from tests.gateway.test_discord_send import DiscordAdapter
+
+    class Forbidden(RuntimeError):
+        status = 403  # A confirmed refusal permits fallback. A lost ACK does not.
+
     _warnings(monkeypatch, warnings_on)
     texts = []
 
     async def post(content=None, files=None, **_kwargs):
         if files and failure == "refused":
-            raise RuntimeError("403 Forbidden: Missing Permissions")
+            raise Forbidden("403 Forbidden: Missing Permissions")
         texts.append(content)
         return SimpleNamespace(id=1, attachments=[])
 

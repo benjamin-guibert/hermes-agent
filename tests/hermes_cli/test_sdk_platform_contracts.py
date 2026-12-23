@@ -692,7 +692,7 @@ def test_cron_does_not_queue_text_the_transport_took_over(load, monkeypatch, tmp
     target = SimpleNamespace(
         job={"id": "j1"}, platform=Platform("beacon"), platform_name="beacon", chat_id=chat, thread_id=None,
         transport=None, pconfig=config, where=f"beacon:{chat}", is_relay=False, notify_delivery=False,
-        run_session_id=None,
+        run_session_id=None, replay_blocked=False,
         force_document=False, live_error="Not connected", live_retryable=True, standalone_in_flight=False,
         mirror_this_target=False, mirror_text="", origin_user_id=None)
     errors: list[str] = []

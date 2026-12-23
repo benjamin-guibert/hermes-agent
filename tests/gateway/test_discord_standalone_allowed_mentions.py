@@ -17,7 +17,7 @@ import pytest
 
 from gateway.config import Platform, load_gateway_config
 from hermes_cli.plugins import discover_plugins
-from plugins.platforms.discord import adapter as discord_adapter
+from plugins.platforms.discord import adapter as discord_adapter, standalone_rest
 from tests.fakes.platforms.discord_standin import TOKEN, DiscordStandin
 
 _SAFE_DEFAULT = {"parse": ["users"], "replied_user": True}
@@ -43,6 +43,7 @@ def standin(monkeypatch, tmp_path):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
     st = DiscordStandin().start()
     monkeypatch.setattr(discord_adapter, "_rest_url", lambda path: f"{st.api_base}/{path.lstrip('/')}")
+    monkeypatch.setattr(standalone_rest, "api_url", discord_adapter._rest_url)
     try:
         yield st
     finally:

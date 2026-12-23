@@ -158,6 +158,7 @@ def _ensure_discord_mock():
     discord_mod.Intents.default.return_value = MagicMock()
     discord_mod.Client = MagicMock
     discord_mod.File = MagicMock
+    discord_mod.Thread = type("Thread", (), {})
     for name in ("discord", "discord.ext", "discord.ext.commands"):
         sys.modules.setdefault(name, discord_mod)
 
