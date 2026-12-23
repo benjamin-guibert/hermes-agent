@@ -1216,15 +1216,8 @@ class GatewayBusySessionMixin:
         from gateway.run import _AGENT_PENDING_SENTINEL
         # See #17775. A primary transport can route a turn into a secondary
         # profile, so authorize in the stamped transport scope.
-        if not await self._authorize_source_prepared(event.source):  # ty: ignore[missing-attribute]  # GatewayRunner mixin
-            logger.warning(
-                "Dropping message from unauthorized user in active session: "
-                "user=%s, platform=%s, session=%s", event.source.user_id,
-                event.source.platform.value if event.source.platform else "unknown", session_key,
-            )
-            return True  # handled (silently dropped); do not fall through
-        # A steered or queued follow-up never reaches _hm_admit_event, so the budget is charged here.
-        if not (self._admit_bot_message_for_source(event.source) and self._admit_bot_chain(event)):
+        if not await self._authorize_source_prepared(  # ty: ignore[missing-attribute]  # GatewayRunner mixin
+                event.source, lambda: self._admit_busy_sender(event, session_key)):  # ty: ignore[missing-attribute]
             return True
         event._bot_loop_admitted = True
         if self._mute_drops(event):  # never steers, interrupts or queues; a bare yes/no still answers
