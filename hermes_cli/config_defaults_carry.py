@@ -7,6 +7,7 @@ from typing import Any
 
 #: ``agent.*``
 AGENT_CARRY_DEFAULTS: dict[str, Any] = {
+    "reconcile_reply_handover": True,
     "pre_verify_all_replies": False,  # `pre_verify` also judges replies of turns without edits; drafts hidden
 }
 
