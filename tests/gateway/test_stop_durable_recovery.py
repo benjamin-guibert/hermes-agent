@@ -52,7 +52,8 @@ async def test_stop_and_busy_new_clear_active_turn_and_resume_pending(tmp_path):
         source = _make_source(label)
         entry = await runner.async_session_store.get_or_create_session(source)
         key = entry.session_key
-        assert store.mark_resume_pending(key, reason="restart_interrupted") is True
+        # As in the gateway (AsyncSessionStore): off the event loop, so the save is durable on return.
+        assert await asyncio.to_thread(store.mark_resume_pending, key, reason="restart_interrupted") is True
 
         event = MessageEvent(text=label, source=source)
         assert await runner._mark_durable_active_turn(event, key) is True
@@ -83,7 +84,7 @@ async def test_idle_stop_clears_resume_pending_and_preserves_delivery_handoff_to
     try:
         idle_src = _make_source("stop-idle")
         idle_entry = await runner.async_session_store.get_or_create_session(idle_src)
-        assert store.mark_resume_pending(idle_entry.session_key, reason="restart_timeout") is True
+        assert await asyncio.to_thread(store.mark_resume_pending, idle_entry.session_key, reason="restart_timeout") is True
         await runner._handle_stop_command(MessageEvent(text="/stop", source=idle_src))
         assert _entry_for(store, idle_src).resume_pending is False
 
@@ -91,7 +92,7 @@ async def test_idle_stop_clears_resume_pending_and_preserves_delivery_handoff_to
         handoff_entry = await runner.async_session_store.get_or_create_session(handoff_src)
         tok = store.mark_turn_active(handoff_entry.session_key)
         assert tok is not None
-        assert store.mark_resume_pending(handoff_entry.session_key, reason="restart_timeout") is True
+        assert await asyncio.to_thread(store.mark_resume_pending, handoff_entry.session_key, reason="restart_timeout") is True
         await runner._handle_stop_command(MessageEvent(text="/stop", source=handoff_src))
         # Active token owned by delivery handoff survives idle /stop (and same_owner keeps resume).
         assert _entry_for(store, handoff_src).active_turn_token == tok
@@ -324,7 +325,7 @@ async def test_idle_stop_does_not_adopt_resume_mark_installed_during_session_res
 
     async def _get_and_mark(src):
         resolved = await real_get(src)
-        store.mark_resume_pending(key, reason="restart_timeout")
+        await asyncio.to_thread(store.mark_resume_pending, key, reason="restart_timeout")
         return resolved
 
     cast(Any, runner)._async_session_store = SimpleNamespace(
@@ -445,7 +446,7 @@ async def test_wedged_marker_writer_unblocks_stop_and_finalizer_and_reconciles(
     source = _make_source(f"stop-wedged-{case_name}")
     entry = await runner.async_session_store.get_or_create_session(source)
     key = entry.session_key
-    store.mark_resume_pending(key, reason="restart_interrupted")
+    await asyncio.to_thread(store.mark_resume_pending, key, reason="restart_interrupted")
 
     entered_save = threading.Event()
     release_save = threading.Event()
@@ -649,7 +650,7 @@ async def test_durable_cleanup_direct_background_and_foreground_cancellation(tmp
         src_a = _make_source("stop-adapter-cancel")
         entry_a = store.get_or_create_session(src_a)
         key_a = entry_a.session_key
-        store.mark_resume_pending(key_a, reason="restart_interrupted")
+        await asyncio.to_thread(store.mark_resume_pending, key_a, reason="restart_interrupted")
         ev_a = MessageEvent(text="running", source=src_a)
         tok_a = store.mark_turn_active(key_a)
         cast(Any, ev_a)._gateway_active_turn_session_key = key_a
@@ -689,7 +690,7 @@ async def test_durable_cleanup_direct_background_and_foreground_cancellation(tmp
         src_i = _make_source("stop-idle-cancel")
         entry_i = store.get_or_create_session(src_i)
         key_i = entry_i.session_key
-        store.mark_resume_pending(key_i, reason="restart_timeout")
+        await asyncio.to_thread(store.mark_resume_pending, key_i, reason="restart_timeout")
         cleanup_entered = asyncio.Event()
         release_cleanup = asyncio.Event()
         real_clear = runner.async_session_store.clear_stopped_turn_state
