@@ -228,6 +228,9 @@ class AIAgent(
 
     _pre_agent_fallback: bool = False
 
+    # The fallback entry this agent was built on, if any (``agent.fallback_cooldown.init_fallback_left_chain``).
+    _init_fallback_entry: dict[str, Any] | None
+
     _TOOL_CALL_ARGUMENTS_CORRUPTION_MARKER = (
         "[hermes-agent: tool call arguments were corrupted in this session and "
         "have been dropped to keep the conversation alive. See issue #15236.]"
