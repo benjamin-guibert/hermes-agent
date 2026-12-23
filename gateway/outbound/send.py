@@ -8,6 +8,7 @@ import logging
 import os
 import re
 
+from gateway.outbound.operation import outbound_delivery_scope
 
 logger = logging.getLogger(__name__)
 
@@ -587,7 +588,9 @@ async def _send_chunks(chunks, send_one):
             if outcome.has_landed:
                 result = outcome.failure(result)
             break
-        outcome.landed(result.get("message_id") if isinstance(result, dict) else None)
+        ids = result.get("message_ids") if isinstance(result, dict) else None
+        for message_id in ids or [result.get("message_id") if isinstance(result, dict) else None]:
+            outcome.landed(message_id)
     if isinstance(result, dict) and not result.get("error"):
         result = {**result, **outcome.split_fields()}
     return result
@@ -732,6 +735,13 @@ async def _send_pinned_to_platform(platform, pconfig, chat_id, message, *, media
 
 
 async def _send_to_platform(platform, pconfig, chat_id, message, thread_id=None, media_files=None,
+                            force_document=False, mentions=None, args=None, notify=None, job_id=None):
+    with outbound_delivery_scope():
+        return await _send_to_platform_impl(platform, pconfig, chat_id, message, thread_id, media_files,
+                                           force_document, mentions, args, notify, job_id)
+
+
+async def _send_to_platform_impl(platform, pconfig, chat_id, message, thread_id=None, media_files=None,
                             force_document=False, mentions=None, args=None, notify=None, job_id=None):
     """Route to the platform sender, chunking long text with the adapters' splitter. Order matters:
     Telegram (chunks itself), plugin standalone sends, native chunked, generic text. The transport is
