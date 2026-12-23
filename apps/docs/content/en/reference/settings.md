@@ -598,6 +598,7 @@ A flag lasts for one launch. API keys and other secrets are variables, not setti
 | `discord.reactions` | `true` |  |  | [Discord](../user-guide/messaging/discord.md) |
 | `discord.require_mention` | `true` |  |  | [Discord](../user-guide/messaging/discord.md) |
 | `discord.server_actions` | empty |  |  | [Advanced settings](./advanced-settings.md) |
+| `discord.skip_status_in_archived_threads` | `true` |  |  | [Discord](../user-guide/messaging/discord.md) |
 | `discord.stop_replay` | `true` |  |  | [Discord](../user-guide/messaging/discord.md) |
 | `discord.thread_require_mention` | `false` |  |  | [Discord](../user-guide/messaging/discord.md) |
 | `discord.voice_channel_inactivity_timeout_seconds` | `300` |  |  | [Discord](../user-guide/messaging/discord.md) |
