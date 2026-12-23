@@ -16,7 +16,7 @@ from agent.turn_failure_copy import failed_turn_notice
 from session_rules.turns import FAILED_TURN_DISPLAY_KIND, OPEN_TURN_TAIL_ROLES, PARTIAL_FAILED_TURN_NOTICE
 from agent.session_activity import format_iteration_progress
 from contextlib import nullcontext, suppress
-from contextvars import copy_context
+from contextvars import Context, copy_context
 from gateway.bot_peer_notices import automatic_notices_allowed
 from gateway.config import Platform
 from storage_user_copy import error_type_name
@@ -56,6 +56,38 @@ def _acp_launch(runner, source) -> bool:
 
 
 class GatewayTurnPersistenceMixin:
+    async def _hand_off_stale_followup(
+        self, turn_ctx: Any, adapter: Any, result: Any, pending_event: Optional[MessageEvent], pending: Optional[str],
+    ) -> tuple[Optional[MessageEvent], Optional[str]]:
+        """A stopped chain never runs the next input itself (``display.stop_followup_rescue``).
+
+        /stop invalidates the turn's generation, but its task can unwind long past the adapter's
+        cancel bound. The follow-up it drains (a leftover /steer, a message queued meanwhile) would run
+        under that stale generation: never promoted, so a later /stop finds nothing, and its answer is
+        discarded as stale. The input goes back through the adapter instead, from a fresh context like
+        any inbound message, and claims the current generation. Re-run, not deliver: it has not run
+        yet, so nothing runs twice. Returns ``(None, None)`` when it handed the follow-up off.
+
+        The generation fence of the drain leaves a queued message to the successor turn, but it drops
+        the stopped turn's leftover /steer: the drain runs again without the adapter queue to take it.
+        """
+        session_key = turn_ctx.session_key
+        if (adapter is None or turn_ctx.run_generation is None
+                or self._is_session_run_current(session_key, turn_ctx.run_generation)  # ty: ignore[missing-attribute]  # GatewayRunner mixin
+                or not self._load_stop_followup_rescue()):  # ty: ignore[missing-attribute]  # GatewayRunner mixin
+            return pending_event, pending
+        if not (pending_event or pending):
+            pending_event, pending = await self._run_agent_drain_pending(result, None, turn_ctx.source, session_key)  # ty: ignore[missing-attribute]  # GatewayRunner mixin
+            if not (pending_event or pending):
+                return None, None
+        event = pending_event or self._carry_over_event(session_key, turn_ctx.source, pending or "")  # ty: ignore[missing-attribute]  # GatewayRunner mixin
+        logger.warning(
+            "Handing follow-up for session %s to a new turn — generation %s was stopped before it ran",
+            session_key, turn_ctx.run_generation,
+        )
+        self._retain_background_task(Context().run(asyncio.create_task, adapter.handle_message(event)))  # ty: ignore[missing-attribute]  # GatewayRunner mixin
+        return None, None
+
     @staticmethod
     def _is_intentional_silence(agent_result, response) -> bool:
         try:
