@@ -7,5 +7,6 @@ from typing import Any
 
 #: ``discord.*``
 DISCORD_CARRY_DEFAULTS: dict[str, Any] = {
+    "skip_status_in_archived_threads": True,  # status notices never reopen an archived thread
     "stop_replay": True,  # replay what a planned stop refused/dropped; skipped if the stop is >30 min old
 }
