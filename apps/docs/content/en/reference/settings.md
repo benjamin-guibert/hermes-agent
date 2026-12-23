@@ -598,6 +598,7 @@ A flag lasts for one launch. API keys and other secrets are variables, not setti
 | `discord.missed_message_backfill.max_dispatches` | `10` |  |  | [Discord](../user-guide/messaging/discord.md) |
 | `discord.missed_message_backfill.window_seconds` | `21600` |  |  | [Discord](../user-guide/messaging/discord.md) |
 | `discord.reactions` | `true` |  |  | [Discord](../user-guide/messaging/discord.md) |
+| `discord.reconnect_hold_inbound` | `true` |  |  | [Discord](../user-guide/messaging/discord.md) |
 | `discord.require_mention` | `true` |  |  | [Discord](../user-guide/messaging/discord.md) |
 | `discord.server_actions` | empty |  |  | [Advanced settings](./advanced-settings.md) |
 | `discord.skip_status_in_archived_threads` | `true` |  |  | [Discord](../user-guide/messaging/discord.md) |
