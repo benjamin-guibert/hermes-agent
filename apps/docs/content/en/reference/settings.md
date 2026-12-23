@@ -84,6 +84,7 @@ A flag lasts for one launch. API keys and other secrets are variables, not setti
 | `agent.pre_verify_all_replies` | `false` |  |  | [Event Hooks](../user-guide/features/hooks.md) |
 | `agent.reasoning_echo` | `false` |  |  | [Advanced settings](./advanced-settings.md) |
 | `agent.reasoning_overrides` | empty |  |  | [Hermes Agent Configuration](../user-guide/configuration.mdx) |
+| `agent.reconcile_reply_handover` | `true` |  |  | [Hermes Agent Configuration](../user-guide/configuration.mdx) |
 | `agent.reconnect_attention_after` | `7200` |  |  | [Hermes Agent Configuration](../user-guide/configuration.mdx) |
 | `agent.restart_after_turn_timeout` | `1800` |  |  | [Hermes Agent Configuration](../user-guide/configuration.mdx) |
 | `agent.restart_drain_timeout` | `0` | `HERMES_RESTART_DRAIN_TIMEOUT` **(a value in `.env` wins again after the gateway's first message, unless it serves several profiles)** |  | [Hermes Agent Configuration](../user-guide/configuration.mdx) |
