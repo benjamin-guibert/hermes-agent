@@ -683,6 +683,7 @@ A flag lasts for one launch. API keys and other secrets are variables, not setti
 | `display.spinner_token_flow` | `true` |  |  | [Hermes Agent Configuration](../user-guide/configuration.mdx) |
 | `display.status_bar.fields` | empty |  |  | [Hermes Agent Configuration](../user-guide/configuration.mdx) |
 | `display.status_phrases` | empty |  |  | [Messaging Gateway](../user-guide/messaging/index.md) |
+| `display.stop_followup_rescue` | `true` |  |  | [Messaging Gateway](../user-guide/messaging/index.md) |
 | `display.streaming` | `false` |  |  | [Hermes Agent Configuration](../user-guide/configuration.mdx) |
 | `display.suppress_warning_notifications` | `false` |  |  | [Scheduled Tasks (Cron)](../user-guide/features/cron.md) |
 | `display.timestamp_format` | `"%H:%M"` |  |  | [Hermes Agent Configuration](../user-guide/configuration.mdx) |
