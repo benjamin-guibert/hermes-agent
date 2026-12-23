@@ -60,6 +60,9 @@ def test_only_the_first_message_after_reset_opens_a_new_session(tmp_path):
     store = _make_store(tmp_path)
     source = _make_source()
     entry = store.get_or_create_session(source)
+    # A new route's first turn is new even after a second lookup (native admission, then the turn)
+    # bumps updated_at.
+    assert _open(store.get_or_create_session(source)) is True
     assert _open(store.get_or_create_session(source)) is False  # an ongoing session
 
     store.reset_session(entry.session_key)
