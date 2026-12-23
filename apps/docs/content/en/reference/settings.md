@@ -603,6 +603,7 @@ A flag lasts for one launch. API keys and other secrets are variables, not setti
 | `discord.server_actions` | empty |  |  | [Advanced settings](./advanced-settings.md) |
 | `discord.skip_status_in_archived_threads` | `true` |  |  | [Discord](../user-guide/messaging/discord.md) |
 | `discord.stop_replay` | `true` |  |  | [Discord](../user-guide/messaging/discord.md) |
+| `discord.stop_replay_write_off_loop` | `true` |  |  | [Discord](../user-guide/messaging/discord.md) |
 | `discord.thread_require_mention` | `false` |  |  | [Discord](../user-guide/messaging/discord.md) |
 | `discord.voice_channel_inactivity_timeout_seconds` | `300` |  |  | [Discord](../user-guide/messaging/discord.md) |
 | `discord.voice_fx.ack_enabled` | `true` |  |  | [Discord](../user-guide/messaging/discord.md) |
@@ -762,6 +763,7 @@ A flag lasts for one launch. API keys and other secrets are variables, not setti
 | `gateway.startup_watchdog` | `true` | `HERMES_STARTUP_WATCHDOG` **(wins)** |  | [Environment Variables](./environment-variables.md) |
 | `gateway.startup_watchdog_timeout_seconds` | `300` | `HERMES_STARTUP_WATCHDOG_TIMEOUT_S` **(wins)** |  | [Environment Variables](./environment-variables.md) |
 | `gateway.strict` | `false` | `HERMES_MEDIA_DELIVERY_STRICT` **(wins, except in a profile the gateway also serves)** |  | [Running Many Gateways at Once](../user-guide/multi-profile-gateways.md) |
+| `gateway.supervised_attach_retry` | `true` |  |  | [Messaging Gateway](../user-guide/messaging/index.md) |
 | `gateway.trust_env` | `true` |  |  | [Messaging Gateway](../user-guide/messaging/index.md) |
 | `gateway.trust_recent_files` | `true` | `HERMES_MEDIA_TRUST_RECENT_FILES` **(wins, except in a profile the gateway also serves)** |  |  |
 | `gateway.trust_recent_files_seconds` | `600` | `HERMES_MEDIA_TRUST_RECENT_SECONDS` **(a value in `.env` wins again after the gateway's first message, unless it serves several profiles)** |  |  |

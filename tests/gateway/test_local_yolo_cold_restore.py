@@ -1,4 +1,5 @@
 """An explicit /yolo OFF on a local session survives a cold owner restore of its creation receipt."""
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -29,11 +30,11 @@ async def test_cold_restore_keeps_the_persisted_yolo_toggle_and_untoggled_follow
     untouched_route = authority.sessions[untouched.session_id].route
     enabled = create_local_session(authority, actor, {**params, 'request_id': 'enabled'})
     enabled_route = authority.sessions[enabled.session_id].route
-    assert first.session_store.set_session_yolo(enabled_route, True)
+    assert await asyncio.to_thread(first.session_store.set_session_yolo, enabled_route, True)
     launched = create_local_session(authority, actor, {**params, 'request_id': 'launched', 'yolo': True})
     launched_route = authority.sessions[launched.session_id].route
-    assert first.session_store.set_session_yolo(launched_route, False)
-    assert first.session_store.set_session_yolo(revoked_route, False)  # owner `/yolo off` on a --yolo launch
+    assert await asyncio.to_thread(first.session_store.set_session_yolo, launched_route, False)
+    assert await asyncio.to_thread(first.session_store.set_session_yolo, revoked_route, False)  # owner `/yolo off` on a --yolo launch
 
     second = runner()  # idle exit, then `hermes -c`: a fresh owner over the same state.db
     cold = await initialize_session_authority(second, profile_id='fixture', instance_id='second')

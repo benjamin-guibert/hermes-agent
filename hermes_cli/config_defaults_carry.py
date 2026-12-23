@@ -14,10 +14,12 @@ AGENT_CARRY_DEFAULTS: dict[str, Any] = {
 DISCORD_CARRY_DEFAULTS: dict[str, Any] = {
     "skip_status_in_archived_threads": True,  # status notices never reopen an archived thread
     "stop_replay": True,  # replay what a planned stop refused/dropped; skipped if the stop is >30 min old
+    "stop_replay_write_off_loop": True,  # write the stop-replay window on a worker, coalesced; false = one write per refusal on the event loop
     "reconnect_hold_inbound": True,  # inbound reaching the adapter a reconnect retired waits for its replacement
 }
 
 #: ``gateway.*``
 GATEWAY_CARRY_DEFAULTS: dict[str, Any] = {
+    "supervised_attach_retry": True,  # a supervised start beside a live host gateway exits 75 (retry), not 0 (launchd parks it)
     "messaging_auto_discard_lost_turns": True,  # a person's lost turn in a messaging chat settles like /discard
 }

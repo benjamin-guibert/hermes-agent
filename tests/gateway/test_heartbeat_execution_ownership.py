@@ -87,7 +87,8 @@ async def test_restart_does_not_restore_suspended_heartbeat(tmp_path):
     source = SessionSource(platform=Platform.TELEGRAM, chat_id="stopped", user_id="owner")
     entry = store.get_or_create_session(source)
     save_heartbeat(entry.session_id, HeartbeatState(prompt="stale work", interval_seconds=60, created_at=1))
-    store.suspend_session(entry.session_key)
+    # As in the gateway (AsyncSessionStore): off the event loop, so the save is durable on return.
+    await asyncio.to_thread(store.suspend_session, entry.session_key)
     store.close_all_db_handles()
     runner = GatewayRunner.__new__(GatewayRunner)
     runner.config = config
