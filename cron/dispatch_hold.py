@@ -22,6 +22,9 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from cron.jobs import ONESHOT_GRACE_SECONDS, _current_cron_store
+from utils import atomic_json_write
+
 _FILE = "dispatch_held.json"
 # A held tick refreshes ``last`` once per ticker interval; the hold may have lasted this much longer.
 TICK_SLACK_SECONDS = 60.0
@@ -32,11 +35,8 @@ MAX_EXTENSION_SECONDS = 1800.0
 _hold_since: dict[str, float] = {}
 
 
-def note_held(now: Optional[float] = None) -> None:
-    """Record that this tick skipped dispatch for the active cron store (a drain is holding it)."""
-    from cron.jobs import _current_cron_store
-    from utils import atomic_json_write
-
+def note_held(now: Optional[float] = None, *, update_since: float | None = None) -> None:
+    """Stamp a drain or a bounded update hold for the active store."""
     cron_dir = _current_cron_store().cron_dir
     now = time.time() if now is None else now
     if str(cron_dir) not in _hold_since:
@@ -46,14 +46,15 @@ def note_held(now: Optional[float] = None) -> None:
         if held and now - held["last"] <= 2 * TICK_SLACK_SECONDS:
             since = held["since"]
         _hold_since[str(cron_dir)] = since
+    stamp = {"since": _hold_since[str(cron_dir)], "last": now}
+    if update_since is not None:
+        stamp["update_since"] = update_since
     with contextlib.suppress(OSError):  # an unwritable store is reported by the tick itself
-        atomic_json_write(Path(cron_dir) / _FILE, {"since": _hold_since[str(cron_dir)], "last": now})
+        atomic_json_write(Path(cron_dir) / _FILE, stamp)
 
 
 def note_dispatching() -> None:
     """The ticker dispatches the active cron store again: this process's hold on it has ended."""
-    from cron.jobs import _current_cron_store
-
     _hold_since.pop(str(_current_cron_store().cron_dir), None)
 
 
@@ -69,9 +70,20 @@ def note_held_profiles(profiles) -> None:
 def read(cron_dir: Path) -> Optional[dict]:
     try:
         data = json.loads((Path(cron_dir) / _FILE).read_text(encoding="utf-8-sig"))
-        return {"since": float(data["since"]), "last": float(data["last"])}
+        stamp = {"since": float(data["since"]), "last": float(data["last"])}
+        if "update_since" in data:
+            stamp["update_since"] = float(data["update_since"])
+        return stamp
     except (OSError, ValueError, TypeError, KeyError):
         return None
+
+
+def update_covers(cron_dir: Path, due_at: float, now: float, grace: float) -> bool:
+    """A bounded update can outlast the ordinary drain cap. Count only live stamps."""
+    held = read(cron_dir)
+    return bool(held and "update_since" in held
+                and held["update_since"] - grace <= due_at <= held["last"] + TICK_SLACK_SECONDS
+                and now <= held["last"] + TICK_SLACK_SECONDS + ONESHOT_GRACE_SECONDS)
 
 
 def grace_starts_at(cron_dir: Path, due_at: float, grace: float) -> float:

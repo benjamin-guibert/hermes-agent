@@ -13,13 +13,29 @@ scan's ``on_saved`` hooks so an unwritable store cannot book the same miss every
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 logger = logging.getLogger("cron.jobs")
 
 # Counting walks the schedule slot by slot; a once-a-minute job off for a month stops here.
 _MAX_COUNTED_SLOTS = 1000
+
+
+_pending_reports: ContextVar[dict[str, Callable[[], None]] | None] = ContextVar("cron_catch_up_reports", default=None)
+
+
+@contextmanager
+def collect_catch_ups():
+    """Only a dispatching tick can wait for admission. Plain due scans still report on save."""
+    reports = {}
+    token = _pending_reports.set(reports)
+    try:
+        yield reports
+    finally:
+        _pending_reports.reset(token)
 
 
 def job_catches_up(job: dict[str, Any]) -> bool:
@@ -103,15 +119,26 @@ def fast_forward_missed_recurring(d: Any, grace: int) -> bool:
         d.scan.on_saved.append(lambda job=d.job, first=d.next_run: _book_missed(
             job, missed, first, f"skipped, catch-up off; next run {new_next}", capped=capped))
         return True
-    logger.info(
-        "Job '%s' missed its scheduled time (%s, grace=%ds). "
-        "Running now; next run provisionally set to: %s (re-anchored on completion)",
-        d.label, d.next_run, grace, new_next)
     from cron.occurrences import record_catch_up_occurrence
-    d.scan.on_saved.append(record_catch_up_occurrence)
-    if missed > 1:
-        d.scan.on_saved.append(lambda job=d.job, first=d.next_run: _book_missed(
-            job, missed - 1, first, "collapsed into one catch-up run", capped=capped))
+    from cron.update_fence import enabled
+
+    def report():
+        logger.info(
+            "Job '%s' missed its scheduled time (%s, grace=%ds). "
+            "Running now; next run provisionally set to: %s (re-anchored on completion)",
+            d.label, d.next_run, grace, new_next)
+        # Dispatch finishes in parallel workers. Serialize the counter's read-modify-write.
+        from cron.jobs import _jobs_lock
+        with _jobs_lock():
+            record_catch_up_occurrence()
+        if missed > 1:
+            _book_missed(d.job, missed - 1, d.next_run, "collapsed into one catch-up run", capped=capped)
+
+    reports = _pending_reports.get()
+    if reports is not None and enabled():
+        d.scan.on_saved.append(lambda: reports.update({d.job["id"]: report}))
+    else:
+        d.scan.on_saved.append(report)
     return False
 
 
