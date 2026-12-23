@@ -233,9 +233,11 @@ def _different_accounts(entry: dict[str, Any], earlier: dict[str, Any]) -> bool:
 def apply_fallback_chain_to_agent(agent: Any, chain: list | None) -> None:
     """Keep a cached agent's fallback chain aligned with current config.
 
-    Skips the rewrite while a cooldown holds the agent on an activated fallback provider
-    (``restore_primary_runtime`` owns that lifecycle); otherwise replaces the chain so
-    mid-uptime ``fallback_providers`` edits apply without a restart.
+    Skips the rewrite while a cooldown holds the agent on an activated fallback provider that the
+    new chain still lists (``restore_primary_runtime`` owns that lifecycle); otherwise replaces
+    the chain so mid-uptime ``fallback_providers`` edits apply without a restart. A fallback the
+    new chain drops is never kept: its next turn starts on the primary (``fallback_left_chain``),
+    while a turn already running keeps its route.
 
     When primary is active (or cooldown expired), replace the chain so mid-uptime ``fallback_providers``
     edits take effect without requiring a gateway restart (#60955).
@@ -248,8 +250,8 @@ def apply_fallback_chain_to_agent(agent: Any, chain: list | None) -> None:
     new_chain = list(chain or [])
     if getattr(agent, "_fallback_activated", False):
         # Lazy: the CLI imports this module at startup, and the owner pulls in the error classifier.
-        from agent.fallback_cooldown import is_rate_limit_cooldown_active
-        if is_rate_limit_cooldown_active(agent):
+        from agent.fallback_cooldown import fallback_left_chain, is_rate_limit_cooldown_active
+        if is_rate_limit_cooldown_active(agent) and not fallback_left_chain(agent, new_chain):
             return
     old_chain = list(getattr(agent, "_fallback_chain", []) or [])
     agent._fallback_chain = new_chain
