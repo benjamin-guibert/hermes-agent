@@ -268,6 +268,13 @@ def admission_owner(authority, session_id):
     return authority_persistence(authority).bindings.lineage_owner(sid)
 
 
+def release_uncommitted_markers(authority, store, targets):
+    """A lost turn has no committed reply. Match the admission across compression and resets."""
+    for entry in store.list_sessions():
+        if entry.active_turn_token and admission_owner(authority, entry.session_id) in targets:
+            store.clear_turn_active(entry.session_key, entry.active_turn_token)
+
+
 def holds_admission(authority, session_id) -> bool:
     """Whether *authority*'s store holds a canonical admission for *session_id*. A parked profile's
     retained (retiring) store that cannot answer counts as holding one: startup auto-resume fails
