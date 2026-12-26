@@ -13,6 +13,8 @@ from gateway.run_config_loaders import GatewayConfigLoadersMixin
 from gateway.session_envelope import restore_native
 from gateway.session_identity import replace_source
 from gateway.session_ingress_burst import _serial, busy_notices_sent
+from gateway.session_lost_chat_turn import is_chat_turn
+from gateway.session_unattended_unknown import is_chat_message
 from gateway.session_producer_lifecycle import (
     close_observed_turn, close_producer_turn, close_settled_turn, producer_turn)
 from hermes_cli.observability.shared_metrics_busy import (
@@ -380,6 +382,24 @@ def _private_lane_gone(authority, row):
     return text
 
 
+def _committed_starter(row, route):
+    """Keep admission provenance when a steer clears turn_origin."""
+    principal = row.get("principal_id") or ""
+    if (is_chat_message(row) and is_chat_turn(row)) or principal.startswith("automation:"):
+        return principal, row.get("request_id") or "", route
+    return None
+
+
+def _bind_admission_metadata(authority, ref, row, route, event):
+    event._admission_id = row['admission_id']
+    event._starter = _committed_starter(row, route)
+    if event.internal and 'gateway_session_id' in event.metadata:
+        # Main's ownership proof (802fd5782f3): the session the pre-claim check just validated, so the
+        # turn's resolver never re-reads (and on a transient failure drops) an admitted completion.
+        event.metadata['gateway_proven_session_id'] = (
+            authority.physical_target(ref) if 'native_text_v1' in row['payload'] else event.metadata['gateway_session_id'])
+
+
 async def _execute_claimed(authority, ref, row):
     raw = authority.take_admission_raw(row['admission_id'])  # every path below ends the row
     from gateway.session_completion_notes import note_if_unviewed
@@ -421,12 +441,7 @@ async def _execute_claimed(authority, ref, row):
     if raw is None and not bind_later_lane(
             authority.runner._adapter_for_source(event.source), row['payload'], event) and not native:
         return _private_lane_gone(authority, row)
-    event._admission_id = row['admission_id']
-    if event.internal and 'gateway_session_id' in event.metadata:
-        # Main's ownership proof (802fd5782f3): the session the pre-claim check just validated, so the
-        # turn's resolver never re-reads (and on a transient failure drops) an admitted completion.
-        event.metadata['gateway_proven_session_id'] = (
-            authority.physical_target(ref) if 'native_text_v1' in row['payload'] else event.metadata['gateway_session_id'])
+    _bind_admission_metadata(authority, ref, row, route, event)
     provenance = row['payload'].get('native_text_v1', {}).get('provenance')
     home = None
     if provenance is not None:

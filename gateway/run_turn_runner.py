@@ -28,6 +28,7 @@ from agent.turn_facade_lease import STOPPED_BEFORE_START, STOPPED_BEFORE_START_E
 from agent.turn_failure_copy import classify_turn_outcome
 from gateway.bot_peer_notices import reply_for_author
 from gateway.config import Platform
+from gateway.session_context import chat_agent
 from gateway.media_repair import repair_explicit_computer_use_media_paths
 from gateway.platforms.base import _AUDIO_EXTS, BasePlatformAdapter
 from gateway.platforms.base_exec_approval import (
@@ -1400,7 +1401,7 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
                         raise TurnAbandoned(ctx.session_key)
                     from agent.anthropic_credentials import capture_claude_code_refusal
                     from gateway.hud_tab_turn import hud_tab_result
-                    with capture_claude_code_refusal() as claude_refused:
+                    with chat_agent(agent), capture_claude_code_refusal() as claude_refused:
                         result = hud_tab_result(agent, agent_history, kwargs) or agent.run_conversation(api_message, **kwargs)
                         _apply_claude_code_refusal_if_applicable(result, agent, claude_refused())
                 finally:
