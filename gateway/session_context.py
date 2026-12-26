@@ -5,6 +5,7 @@ Replaces the old ``os.environ``-based ``HERMES_SESSION_*`` state with task-local
 other's routing ids.  ``get_session_env`` is a drop-in for ``os.getenv``.
 """
 
+import json
 import os
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -245,6 +246,45 @@ def _bound_session_value(name: str) -> Any:
         return ""  # another sender's input joined the running turn: it has no single actor any more
     var = _VAR_MAP.get(name)
     return _UNSET if var is None else var.get()
+
+
+_TURN_AGENT: ContextVar[Any] = ContextVar("turn_agent", default=None)
+
+
+@contextmanager
+def chat_agent(agent):
+    # A fork inherits context variables, but binds itself as the active agent.
+    holder = [agent]
+    token = _TURN_AGENT.set(holder)
+    try:
+        yield
+    finally:
+        holder.clear()
+        _TURN_AGENT.reset(token)
+
+
+def reminder_context():
+    holder = _TURN_AGENT.get()
+    return _SESSION_TURN_EVENT.get(), holder[0] if holder else None
+
+
+def reminder_started() -> bool:
+    event = _SESSION_TURN_EVENT.get()
+    while event is not None:
+        starter = getattr(event, "_starter", None)
+        if starter:
+            principal, request, route = starter
+            if principal != "automation:" + route:
+                return False
+            try:
+                identity = json.loads(request)
+            except (TypeError, ValueError):
+                return False
+            return isinstance(identity, list) and identity[:2] == ["self-reminder", route]
+        if getattr(event, "_turn_origin", None) == "self_reminder":
+            return True
+        event = getattr(event, "_rewritten_from", None)
+    return False
 
 
 def bound_turn_origin() -> str | None:

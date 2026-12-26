@@ -46,6 +46,9 @@ def build_cron_parser(subparsers, *, cmd_cron: Callable) -> None:
         "cron", help="Cron job management", description="Manage scheduled tasks")
     cron_subparsers = cron_parser.add_subparsers(dest="cron_command")
 
+    reminders = cron_subparsers.add_parser("reminders", help="Review reminders saved without a card")
+    reminders.add_argument("--since", default="60d", help="Creation window, e.g. 7d or 12h")
+    reminders.add_argument("--json", action="store_true", help="Print JSON")
     cron_list = cron_subparsers.add_parser("list", help="List scheduled jobs")
     _flag(cron_list, "--all", help="Include disabled and completed jobs")
 

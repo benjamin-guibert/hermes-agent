@@ -34,8 +34,12 @@ from approval import context as approval_context, gate, schedule_card, smart
 from cron import jobs as cron_jobs
 from cron.jobs_normalize import TOOLSETS_DEFAULTED
 from cron.missed_runs import job_catches_up
+from cron.reminders import history as reminder_history
+from cron.reminders.policy import eligible
 from cron.suggestions import suggestion_policy
+from gateway.session_context import reminder_started
 from hermes_cli.config import load_config_readonly
+from hermes_cli.config_backend import ConfigBackendUnavailable
 from hermes_constants import get_hermes_home
 from hermes_time import now as hermes_now
 from tools import cronjob_turn_proposals as turn_proposals
@@ -207,6 +211,8 @@ def _runs_on(job: dict[str, Any]) -> str:
 
 def approval_task(job: dict[str, Any]) -> str:
     """What the saved job will actually run and where it goes, so the card never hides work."""
+    if job.get("wake_me"):
+        return f"Wake this chat with its normal tools and approvals. Note: {job['prompt']}"
     if job.get("no_agent"):
         task = f"runs {_script_shown(job)}"
     else:
@@ -379,6 +385,8 @@ def turn_user_request() -> Optional[str]:
     """What the person typed this turn (``agent._turn_user_request``), or None on a synthesized turn
     (a cron run, a background result, a relayed message) or outside an agent turn. Tool results,
     emails and pages never reach it: it is the turn's own user message, set before any tool runs."""
+    if reminder_started():
+        return None
     request = getattr(get_active_subagent_parent(), "_turn_user_request", None)
     if isinstance(request, list):  # multimodal content: the text parts are what the person said
         request = " ".join(p.get("text", "") for p in request if isinstance(p, dict) and p.get("type") == "text")
@@ -519,6 +527,19 @@ class NewJobConsent:
         self.tier: Optional[str] = None
 
     def __call__(self, job: dict[str, Any]) -> None:
+        if "wake_me" in job:
+            try:
+                exempt = eligible(job) and reminder_history.reserve(job)
+            except (Exception, ConfigBackendUnavailable):
+                logger.warning("Cannot verify reminder eligibility", exc_info=True)
+                exempt = False
+            if exempt:
+                job["wake_recorded"] = True  # only this reservation has a history row to finish
+                self.notice = f"Saved a reminder without a card for {job['next_run_at']}."
+                return
+            return self._own_card(job, None, ["wake this chat with its normal tools"])
+        if reminder_started():
+            return self._own_card(job, None, ["scheduled from a self-reminder"])
         pin_notify_only(job)
         # A job the user kept on the turn-end card is saved as that card showed it (run time, toolsets);
         # if it can now act outward (an MCP server took a read-only toolset's name meanwhile) it still asks.
@@ -553,6 +574,8 @@ class NewJobConsent:
                          description=f"Schedule {_summary(job)}\n{_why(request)}\nAsks every time: {'; '.join(outward)}"
                                      f"{_answer_by(job.get('next_run_at'))}",
                          display_target=f"<cronjob_manage> (schedule \"{job['name']}\")")
+        if shown is None and ("wake_me" in job or reminder_started()):
+            raise _declined("This wake needs approval and nobody can answer here. Nothing was saved.")
         if shown is not None and _passed_while_waiting(job.get("next_run_at")):
             raise _stale()
         if shown is not None:
@@ -598,6 +621,7 @@ def schedule_key(schedule: Any) -> tuple:
 # Fields a "Change this job?" card lists, old -> new: every field that changes when the job runs,
 # what runs, or who sees it. Cosmetic ones (name, the response wrapper) are not asked.
 EDIT_CARD_FIELDS = (
+    ("wake_me", "wake this chat", lambda j: "yes" if j.get("wake_me") else "no"),
     ("prompt", "prompt", lambda j: j.get("prompt") or ""),
     ("no_agent", "what runs", lambda j: "script only" if j.get("no_agent") else "agent task"),
     ("skills", "skills", lambda j: ", ".join(j.get("skills") or [])),
@@ -729,6 +753,8 @@ def approve_job_edit(job: dict[str, Any], after: dict[str, Any], updates: dict[s
     done = (job.get("repeat") or {}).get("completed") or 0
     if "repeat" in updates and done:  # "runs: 5 -> 2" with 3 done leaves none: say so
         changes.append(f"{done} runs already done")
+    if after.get("wake_me") and not changes:
+        changes.append(f"Update reminder {after['name']}")
     if not changes:
         return None, None  # only fields the card does not list (name, response wrapper): nothing to consent to
     # Read with the card: the code it shows is the code that may be saved. A folder already gone or moved before
@@ -745,6 +771,8 @@ def approve_job_edit(job: dict[str, Any], after: dict[str, Any], updates: dict[s
                      description=f"Change \"{name}\": " + "; ".join(changes) + f"\n{_why(turn_user_request())}"
                                  + (_answer_by(after.get("next_run_at")) if moved_once and not answer_by else ""),
                      display_target=f"<cronjob_manage> (change \"{name}\")")
+    if shown is None and after.get("wake_me"):
+        raise _declined("This reminder change needs approval. Nothing was saved.")
     if shown is not None and moved_once and _passed_while_waiting(answer_by or after.get("next_run_at")):
         raise _declined("The change card was answered after the new run time it showed had passed; nothing "
                         "was saved. Offer the change again with a later time if it is still wanted.")

@@ -383,6 +383,37 @@ def _delivery_outcome_label(outcome: Optional[str]) -> str:
     return color(label, label_color)
 
 
+def cron_reminders(args):
+    """Read only the current profile's private reminder history."""
+    from datetime import datetime, timedelta
+    from cron.reminders.history import records
+    from hermes_time import now
+
+    match = re.fullmatch(r"([0-9]{1,6})([dh])", args.since)
+    if not match:
+        print("Use a duration such as 7d or 12h.", file=sys.stderr)
+        return 2
+    hours = int(match[1]) * (24 if match[2] == "d" else 1)
+    try:
+        cutoff = now() - timedelta(hours=hours)
+        rows = [r for r in records().values() if datetime.fromisoformat(r["created_at"]) >= cutoff]
+    except (OSError, ValueError, OverflowError, KeyError) as exc:
+        print(f"Cannot read reminders: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False))
+        return 0
+    if not rows:
+        print("No reminders in this period.")
+    for row in rows:
+        origin = row["origin"]
+        print(f"{row['id']}  {row['name']}  {row['result']} {row.get('result_at', '')} {row.get('reason') or ''}")
+        print(f"  {origin['platform']}  chat {origin['chat_id']}  thread {origin['thread_id'] or '-'}")
+        print(f"  Created {row['created_at']}  Due {row['due_at']}")
+        print(f"  {row['text']}")
+    return 0
+
+
 def cron_runs(job_id: Optional[str] = None, limit: int = 20):
     """Show indexed durable cron execution history, with what became of each run's message."""
     from cron.delivery_outcome import reported_outcomes
@@ -1073,6 +1104,7 @@ _CRON_SUBCOMMANDS = {
     "status": lambda a: cron_status() or 0,
     "doctor": lambda a: cron_doctor(),
     "tick": lambda a: cron_tick(),
+    "reminders": cron_reminders,
     "runs": lambda a: cron_runs(getattr(a, "job_id", None), getattr(a, "limit", 20)) or 0,
     "incidents": lambda a: cron_incidents(a),
     "notepad": lambda a: cron_notepad(a),
@@ -1096,5 +1128,5 @@ def cron_command(args):
     if handler is not None:
         return handler(args)
     print(f"Unknown cron command: {subcmd}\n"
-          "Usage: hermes cron [list|create|edit|pause|resume|run|cancel|remove|status|runs|doctor|tick]")
+          "Usage: hermes cron [list|create|edit|pause|resume|run|cancel|remove|status|runs|reminders|doctor|tick]")
     sys.exit(1)

@@ -52,7 +52,7 @@ def clean_attachment_filename(name: object) -> str:
 # "process_notification": a background process's completion, watch match or liveness tick.
 # "delegation_result": an async delegation's result re-entering its parent session.
 # "kanban_wake": a Kanban card's terminal event waking the session subscribed to it.
-TURN_ORIGINS = frozenset({"process_notification", "delegation_result", "kanban_wake"})
+TURN_ORIGINS = frozenset({"self_reminder", "process_notification", "delegation_result", "kanban_wake"})
 
 
 class MessageType(Enum):
@@ -222,6 +222,7 @@ class MessageEvent:
     _notification_reply_muted: Optional[bool] = field(default=None, init=False, repr=False, compare=False)
     # The producer of this turn's input when Hermes produced it itself (``TURN_ORIGINS``), set by that
     # producer (``set_turn_origin``) and carried by its committed admission; never ingress metadata.
+    _starter: Optional[tuple[str, str, str]] = field(default=None, init=False, repr=False, compare=False)
     _turn_origin: Optional[str] = field(default=None, init=False, repr=False, compare=False)
     # Mutable client label override when ``session.steer`` / ``session.redirect`` / ``prompt.steer_queued``
     # joins a running turn; ``surface_turn_client()`` prefers it over the opening admission's stamp.

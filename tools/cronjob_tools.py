@@ -29,6 +29,9 @@ _CRON_RUN_HEARTBEAT_INTERVAL = 10.0
 _CRON_RUN_HEARTBEAT_CEILING = 6 * 3600.0
 
 from cron.executions import latest_execution
+from cron.reminders.storage import conflict
+from cron.jobs_normalize import TOOLSETS_DEFAULTED
+from gateway.session_context import bound_session_key
 from cron.jobs import (
     AmbiguousJobReference,
     claim_job_for_fire,
@@ -733,6 +736,10 @@ def _with_guidance(result: dict[str, Any], job: dict[str, Any], deliver: Optiona
 
 
 def _action_create(a: dict[str, Any]) -> str:
+    args = a["raw_args"] or {}
+    if args.get("wake_me") is True:
+        if key := conflict(args):
+            return tool_error(f"wake_me conflicts with {key}", success=False)
     prompt, script = a["prompt"], a["script"]
     deliver = _normalize_deliver_param(a["deliver"])
     if not a["schedule"]:
@@ -774,12 +781,14 @@ def _action_create(a: dict[str, Any]) -> str:
     from cron.scheduler import CronSchedulerRegistrationError, create_job_with_scheduler_registration
     try:
         job = create_job_with_scheduler_registration(
+            **({"wake_me": True} if args.get("wake_me") is True else {}),
             prompt=prompt or "", schedule=a["schedule"], name=a["name"], repeat=a["repeat"],
             # A Desktop/Web chat that is not the Bot Chat files agent results into the Inbox
             # (cron/inbox.py); a script-only job writes no run session to file, so it keeps its default.
             deliver=(_resolve_cron_context_deliver(deliver) if _no_agent
                      else _inbox_default_deliver(_resolve_cron_context_deliver(deliver))),
-            origin=_origin_from_env(a["schedule"], _normalize_optional_job_value(a["timezone"])),
+            origin=(_origin_from_env(wake_me=True) if args.get("wake_me") is True else
+                    _origin_from_env(a["schedule"], _normalize_optional_job_value(a["timezone"]))),
             skills=canonical_skills,
             model=_normalize_optional_job_value(a["model"]), provider=_normalize_optional_job_value(a["provider"]),
             base_url=_normalize_optional_job_value(a["base_url"], strip_trailing_slash=True),
@@ -871,6 +880,17 @@ def _action_run(job: dict[str, Any], a: dict[str, Any]) -> str:
         scan_error = _scan_cron_prompt(extra_prompt)
         if scan_error:
             return tool_error(scan_error, success=False)
+    if job.get("wake_me"):
+        if extra_prompt:
+            return tool_error("Use update to change a reminder note before running it.", success=False)
+        if cron_jobs.effective_job_state(job) == "paused":
+            resumed = _action_resume(job, a)
+            if not json.loads(resumed).get("success"):
+                return resumed
+        triggered = cron_jobs.trigger_job(job_id)
+        if not triggered:
+            return tool_error("The reminder was removed.", success=False)
+        return _dumps({"success": True, "job": _format_job(triggered), "message": "Wake queued for the next gateway tick."})
     # Primary-routed satellite delivery has no sender outside the gateway: hand the run to its ticker.
     handed_off = _hand_off_primary_routed_run(job, extra_prompt=extra_prompt)
     if handed_off is not None:
@@ -1087,6 +1107,14 @@ _UPDATE_STEPS = (_update_core_fields, _update_script_fields, _update_context_fro
 
 def _action_update(job: dict[str, Any], a: dict[str, Any]) -> str:
     updates: dict[str, Any] = {}
+    args = a["raw_args"] or {}
+    if job.get("wake_me") or args.get("wake_me") is True:
+        if key := conflict(args):
+            return tool_error(f"wake_me conflicts with {key}", success=False)
+        if not job.get("wake_me"):
+            if job.get(TOOLSETS_DEFAULTED):
+                updates["enabled_toolsets"] = None
+            updates.update(wake_me=True, wake_route=bound_session_key(), origin=_origin_from_env(wake_me=True), deliver="origin")
     for step in _UPDATE_STEPS:
         error = step(job, a, updates)
         if error:
@@ -1271,10 +1299,11 @@ Most help is not forever-recurring: prefer a one-shot ('in 2h', an ISO time) or 
 
 Cron jobs: action='create' schedules a job from a prompt and/or skills; 'list' inspects jobs; 'update'/'pause'/'resume'/'remove' manage one by job_id (always list first — never guess job IDs); 'run' fires a job immediately in the BACKGROUND (returns a handle at once, outcome re-enters the conversation when done — do not wait or poll; optional 'prompt' adds transient context for that fire only); 'cancel' stops a job's LIVE run without touching its schedule (a no-op when nothing is in flight).
 
-Jobs run in a fresh session with no current-chat context, so prompts must be self-contained, and the agent's FINAL RESPONSE is what gets delivered — cron runs are autonomous and cannot ask questions. Jobs run on the main agent model (whatever `hermes model` is set to when they fire) unless the user pins one. Prefer updating an existing job over creating near-duplicates.""",
+Ordinary jobs run in a fresh session with no current-chat context, so prompts must be self-contained, and the agent's FINAL RESPONSE is what gets delivered — cron runs are autonomous and cannot ask questions. Jobs run on the main agent model (whatever `hermes model` is set to when they fire) unless the user pins one. Prefer updating an existing job over creating near-duplicates.""",
     "parameters": {
         "type": "object",
         "properties": {
+            "wake_me": {"type": "boolean", "description": "Use true when you must return to this thread once and nobody may be there to approve a card. You wake with your normal chat tools and approvals. Use 'in 30m' for one wake. Archived Discord threads stay closed. Replies and buttons go to the parent. Deleted threads and archived threads with redirection off get a parent notice if possible. Archived forum or media posts fail into history after an hour. A repeat asks for approval. For a script, a separate toolset or another target, omit wake_me and request approval for an ordinary job."},
             "paused": {"type": "boolean", "description": "Create only: persist disabled atomically. Resume to schedule; explicit run remains available. Default false."},
             "paused_reason": {"type": "string", "description": "Create only: auditable reason; requires paused=true."},
             "action": {
@@ -1308,7 +1337,7 @@ Jobs run in a fresh session with no current-chat context, so prompts must be sel
             },
             "deliver": {
                 "type": "string",
-                "description": "Where the job's output is POSTED as a one-way message (the job itself always runs in a fresh session with no chat context). Omit to address the chat/topic this job was created from. Otherwise: 'local' (save only, no delivery), 'all' (every connected home channel, resolved at fire time), 'bot-chat' or 'bot-chat:<profile>' (inject into a Bot Chat as a real message), 'room:<room_id>' (post into a Bot Mode Group Chat; it starts a round only for members the output @mentions), 'inbox' (file the run into the Desktop/Web Inbox, where the user can reply to it), or platform:chat_id:thread_id (e.g. 'telegram:-1001234567890:17585'). Comma-combine like 'origin,all'. From a CLI or TUI chat the default writes the result into that chat's history as a note, seen when the chat is reopened and by its next turn, not as a live message; from a Desktop/Web chat (not Bot Chat) the default is 'inbox'."
+                "description": "Where the job's output is POSTED as a one-way message (ordinary jobs run in a fresh session with no chat context). Omit to address the chat/topic this job was created from. Otherwise: 'local' (save only, no delivery), 'all' (every connected home channel, resolved at fire time), 'bot-chat' or 'bot-chat:<profile>' (inject into a Bot Chat as a real message), 'room:<room_id>' (post into a Bot Mode Group Chat; it starts a round only for members the output @mentions), 'inbox' (file the run into the Desktop/Web Inbox, where the user can reply to it), or platform:chat_id:thread_id (e.g. 'telegram:<chat_id>:<thread_id>'). Comma-combine like 'origin,all'. From a CLI or TUI chat the default writes the result into that chat's history as a note, seen when the chat is reopened and by its next turn, not as a live message; from a Desktop/Web chat (not Bot Chat) the default is 'inbox'."
             },
             "failure_deliver": {
                 "type": "string",

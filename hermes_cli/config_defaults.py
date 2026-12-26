@@ -1734,7 +1734,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # policy-denied in cron to prevent unattended scheduling loops (messaging/clarify stay denied).
         "allow_agent_scheduling": False,
         # Hermes proposes jobs and adds suggestions on its own (off, or an unreadable value: only what you ask for).
-        "proactive": True,
+        "proactive": True, "self_reminders": True,
         # Pre-dispatch validation: before building any agent machinery, verify the provider API key
         # resolves (unless a fallback chain exists), attached skills are ready, and delivery
         # platforms are configured. Failure -> last_status=blocked_config, ONE alert, no LLM call.

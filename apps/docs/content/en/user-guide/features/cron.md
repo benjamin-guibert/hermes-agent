@@ -70,6 +70,41 @@ Whichever provider a job resolves to, its provider-specific request settings (e.
 Cron-run sessions cannot recursively create more cron jobs. Hermes disables cron management tools inside cron executions to prevent runaway scheduling loops.
 :::
 
+## Self-reminders in a chat
+
+Use `cronjob_manage` with `action="create"`, `wake_me=true`, a note in `prompt`
+and a one-time schedule such as `in 30m`. The gateway queues the note in the
+current session of the same thread. Normal chat approvals apply. The note
+cannot run a slash command. A manual run consumes the pending wake.
+
+Only a turn started by an incoming chat message can save a wake without
+a card. The fourth pending reminder in a thread needs approval. So do
+repeats, changes, resumes and reminders set by a reminder. Use an ordinary
+job for a script, monitor, separate tools or another destination.
+Set `cron.self_reminders: false` to require approval for new wakes.
+
+An archived Discord thread stays closed. With redirection enabled, the
+same session wakes and sends its reply and buttons to the parent channel.
+The reply starts with a link to the thread. A deleted or unreadable thread,
+or an archived thread with redirection disabled, gets one notice with the
+note in its known parent after an hour. Archived forum and media posts
+cannot receive a parent message. The gateway logs a warning and keeps the
+failed note in history without creating a post.
+
+The gateway retries missed wakes after downtime. If the thread cannot
+accept the wake for an hour, the gateway attempts one failure notice.
+It checks the thread again at that time. An open Discord thread receives
+the notice directly. For an archived thread with redirection enabled,
+the notice starts with the thread link in the parent channel.
+Run `hermes cron reminders --since 7d` to review reminders saved without
+a card and failed reminders that you approved in this profile.
+Add `--json` for machine-readable output. The
+private history in `cron/reminders.json` survives the completed job sweep.
+
+On rollback, the older scheduler sees a disabled script-only job without
+a script. Even a manual run cannot start a cron agent. Leave these entries
+unchanged until you restore a version that supports reminders.
+
 ## Admission recovery
 
 Agent-backed runs retain their fire identity until output and a durable delivery handoff are recorded.

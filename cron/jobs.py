@@ -41,6 +41,9 @@ from cron.jobs_normalize import (
     _normalize_job_optional_text, drop_default_mark_on_tool_edit,
 )
 from cron import jobs_time
+from cron.reminders import history as reminder_history
+from cron.reminders.storage import conflict, stored_job as encode_job
+from gateway.session_context import bound_session_key
 from cron.scheduler_ownership import _claim_owner_is_dead
 from cron import extra_fire, jobs_error_text, store_health
 from typing import Optional, Dict, List, Any, Callable, Set, Tuple, Union, Collection
@@ -1447,6 +1450,8 @@ def load_jobs() -> list[dict[str, Any]]:
         jobs = [j for j in jobs if isinstance(j, dict)]
         repair = repair or "non-object entries dropped"
     for job in jobs:
+        if job.get("wake_me") is True and "wake_enabled" in job:
+            job.update(enabled=job.pop("wake_enabled") is True, no_agent=False)
         # A hand-edited "completed" that is not a non-negative int (null, "2", 1.0, -5, Infinity)
         # would crash every counter reader (None += 1, "2" + 1), render as "None/3" / "2.0/3", or
         # grant extra runs; normalize it once here so readers can trust a non-negative int.
@@ -1574,7 +1579,7 @@ def _stage_jobs_payload(jobs_file: Path, jobs: list[dict[str, Any]]) -> str:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(
-                {"jobs": jobs, "updated_at": _hermes_now().isoformat()},
+                {"jobs": [encode_job(j) for j in jobs], "updated_at": _hermes_now().isoformat()},
                 f, indent=2, ensure_ascii=False)
             f.flush()
             os.fsync(f.fileno())
@@ -1779,39 +1784,20 @@ def _next_run_or_reject_past_oneshot(
 
 
 def create_job(
-    prompt: Optional[str],
-    schedule: str,
-    name: Optional[str] = None,
-    repeat: Optional[int] = None,
-    deliver: Optional[str] = None,
-    origin: Optional[dict[str, Any]] = None,
-    skill: Optional[str] = None,
-    skills: Optional[list[str]] = None,
-    model: Optional[str] = None,
-    provider: Optional[str] = None,
-    base_url: Optional[str] = None,
-    script: Optional[str] = None,
-    context_from: Optional[str | list[str]] = None,
-    enabled_toolsets: Optional[list[str]] = None,
-    workdir: Optional[str] = None,
-    no_agent: bool = False,
-    attach_to_session: Optional[bool] = None,
-    monitor_script: Optional[str] = None,
-    monitor_url: Optional[str] = None,
-    reasoning_effort: Optional[str] = None,
-    failure_deliver: Optional[str] = None,
-    catch_up: Optional[bool] = None,
-    paused: bool = False,
-    paused_reason: Optional[str] = None,
-    pinned: bool = False,
-    interpreter: Optional[str] = None,
-    timezone: Optional[str] = None,
-    grace_minutes: Optional[int] = None,
-    jitter_seconds: Optional[int] = None,
-    wrap_response: Optional[bool] = None,
-    _paused_draft: Optional[dict[str, str]] = None,
-    approve: Optional[Callable[[dict[str, Any]], None]] = None,
-    owner_plugin: Optional[str] = None,
+    prompt: Optional[str], schedule: str, name: Optional[str] = None, repeat: Optional[int] = None,
+    deliver: Optional[str] = None, origin: Optional[dict[str, Any]] = None, skill: Optional[str] = None,
+    skills: Optional[list[str]] = None, model: Optional[str] = None, provider: Optional[str] = None,
+    base_url: Optional[str] = None, script: Optional[str] = None,
+    context_from: Optional[str | list[str]] = None, enabled_toolsets: Optional[list[str]] = None,
+    workdir: Optional[str] = None, no_agent: bool = False, attach_to_session: Optional[bool] = None,
+    monitor_script: Optional[str] = None, monitor_url: Optional[str] = None,
+    reasoning_effort: Optional[str] = None, failure_deliver: Optional[str] = None,
+    catch_up: Optional[bool] = None, paused: bool = False, paused_reason: Optional[str] = None,
+    pinned: bool = False, interpreter: Optional[str] = None, timezone: Optional[str] = None,
+    grace_minutes: Optional[int] = None, jitter_seconds: Optional[int] = None,
+    wrap_response: Optional[bool] = None, _paused_draft: Optional[dict[str, str]] = None,
+    approve: Optional[Callable[[dict[str, Any]], None]] = None, owner_plugin: Optional[str] = None,
+    wake_me: bool = False,
 ) -> dict[str, Any]:
     """Create a new cron job and return the stored record.
 
@@ -1915,6 +1901,10 @@ def create_job(
         if value is not None:
             job[key] = value
 
+    if wake_me:
+        job.update(wake_me=True, wake_route=bound_session_key())
+        reminder_history.save_new(job, approve)
+        return job
     if approve is not None:
         approve(job)
     with _jobs_lock():
@@ -2110,6 +2100,9 @@ def merge_job_update(job: dict[str, Any], updates: dict[str, Any], *,
     _apply_pin_update(job, updates)
     updated = _apply_skill_fields({**job, **updates})
     drop_default_mark_on_tool_edit(job, updated)
+    if updated.get("wake_me"):
+        if key := conflict({**updated, "skills": updated.get("skills") or None}):
+            raise ValueError(f"wake_me conflicts with {key}")
     _reject_terminal_activation(job, updated, job_id)
     # Re-check on the MERGED record; scoped to changed fields so legacy records keep loading.
     if {"monitor_script", "monitor_url", "no_agent", "script"}.intersection(updates):
@@ -2251,6 +2244,8 @@ def trigger_job(job_id: str, extra_prompt: Optional[str] = None) -> Optional[dic
             f"Cannot run: job '{name}' is {job.get('state')} (terminal). "
             f"Create a new occurrence with 'hermes cron resume {name} "
             "--run-now' or '--at <ISO-8601>'.")
+    if job.get("wake_me") and (extra_prompt or not job.get("enabled")):
+        raise ValueError("Update or resume this reminder before running it.")
     manual_run_at = _hermes_now().isoformat()
     return update_job(job["id"], {
         "enabled": True,
@@ -2390,6 +2385,7 @@ def _record_run_outcome(
     """
     if job.pop("update_deferred", None):
         job.pop("last_fire_error", None)
+    job.pop("wake_refused_at", None)
     job["last_run_at"] = now
     job["last_run_silent"] = bool(silent)
     job.pop("manual_run_at", None)
@@ -3288,6 +3284,10 @@ def _get_due_jobs_locked() -> list[dict[str, Any]]:
                 continue
             if _has_pause_marker(job):
                 _self_disable_half_paused(job, scan)
+                continue
+            if job.get("wake_me"):
+                if _already_due(job.get("next_run_at")):
+                    due.append(job)
                 continue
             if _evaluate_due_job(job, scan, run_claim_ttl):
                 due.append(job)

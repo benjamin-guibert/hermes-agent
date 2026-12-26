@@ -54,6 +54,9 @@ def remove_job(job_id: str) -> bool:
         # Resolve BEFORE saving so a legacy unsafe ID fails closed without a half-applied removal.
         job_output_dir = store._job_output_dir(canonical_id)
         store.save_jobs(jobs, removed_ids={canonical_id})
+        if job.get("wake_recorded"):
+            from cron.reminders.history import finish
+            finish(canonical_id, "removed")
         if marker is not None and marker.job_id == canonical_id:
             marker.removed = True
         else:  # someone else removed it: its live run must stop, not burn tokens to a discard

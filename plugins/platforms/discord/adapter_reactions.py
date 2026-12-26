@@ -66,6 +66,8 @@ class DiscordReactionsMixin:
     async def _reaction_target(self, event: MessageEvent) -> Any:
         """The message to react to: the live one, or a partial message built from the event's ids when
         it has none (a queued message restored from the session queue), best effort."""
+        if event.turn_origin() == "self_reminder":
+            return None
         message = event.raw_message
         if message is not None or not self._client:
             return message

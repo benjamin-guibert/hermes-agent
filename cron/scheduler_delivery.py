@@ -980,6 +980,13 @@ def _resolve_delivery_targets(
     ``skipped`` collects, once each, the error of every destination its platform plugin not being loaded
     left unreached: a saved home channel ``all``/``origin`` could not reach, and a destination whose platform
     left core with no route serving it (it names the install), so a run that reached the others reports it."""
+    if job.get("wake_me"):
+        # A reminder owns exactly this thread, even in a Slack home channel.
+        origin = _resolve_origin(job)
+        if not origin:
+            return []
+        return [dict(platform=origin["platform"], chat_id=origin["chat_id"], thread_id=origin.get("thread_id"),
+                     _resolved_from="origin")]
     deliver = _normalize_deliver_value(_delivery_lane_value(job, for_failure=for_failure))
     if deliver == "local":
         return []
@@ -1307,6 +1314,8 @@ def _live_send_text(
     from agent.async_utils import safe_schedule_threadsafe
     from gateway.delivery import DeliveryRouter, DeliveryTarget, PartialDeliveryError
     job = t.job
+    if job.get("wake_me"):
+        route_metadata = dict(route_metadata or {}, reminder_notice=True)
     router = DeliveryRouter(t.config, t.target_adapters)
     route_target = DeliveryTarget(
         platform=t.platform, chat_id=str(t.chat_id), thread_id=route_thread_id, is_explicit=True)
@@ -1590,6 +1599,10 @@ def _deliver_standalone(
 ) -> Optional[bool]:
     """True when the text landed (even partially), may have landed or is queued for replay."""
     job = t.job
+    if job.get("wake_me"):
+        # Only the live adapter can enforce the archived-thread redirect.
+        delivery_errors.extend(target_errors or ["Reminder notice requires the live chat adapter"])
+        return False
     if t.replay_blocked:
         return False
     if t.is_relay:
@@ -1715,7 +1728,7 @@ def _prepare_target_delivery(
     # Continuable surface (D1/D2/D6) from platform config ``extra``; default "thread".
     # ``in_channel`` delivers FLAT so a plain channel reply continues via the shared session
     # ``(platform, chat_id, None)``. Unsupported adapters fail SAFE to thread.
-    in_channel_surface = _resolve_cron_surface_mode(pconfig, platform_name) == "in_channel"
+    in_channel_surface = not job.get("wake_me") and _resolve_cron_surface_mode(pconfig, platform_name) == "in_channel"
     if (
         in_channel_surface
         and runtime_adapter is not None
@@ -1865,7 +1878,9 @@ def _deliver_result(
     # at boot; standalone runs (`hermes cron run`) did not, silently dropping files. Idempotent.
     from gateway.media_policy import apply_media_policy_env
     apply_media_policy_env(user_cfg)
-    media_files, cleaned_delivery_content = BasePlatformAdapter.extract_media(delivery_content)
+    # A reminder note is literal text, never an attachment instruction.
+    media_files, cleaned_delivery_content = (([], delivery_content) if job.get("wake_me")
+                                             else BasePlatformAdapter.extract_media(delivery_content))
     # Redact at this single chokepoint, BEFORE the live-adapter / standalone send lanes below.
     # Shell-job stdout/stderr is already redacted where it is captured, but an LLM cron job's
     # response text reaches delivery unscanned — so a job that surfaced a credential (echoed a

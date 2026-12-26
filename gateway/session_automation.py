@@ -597,7 +597,7 @@ def snapshot_automation(authority, adapter, event, identity):
 
 # The producers whose admission identity (a JSON list ``[type, producer id, incarnation]``: a
 # process-registry ``producer_identity``, or a Kanban ``route_wake_identity``) names the turn's ``turn_origin()``.
-_IDENTITY_ORIGINS = {'async_delegation': 'delegation_result', 'completion': 'process_notification',
+_IDENTITY_ORIGINS = {'self-reminder': 'self_reminder', 'async_delegation': 'delegation_result', 'completion': 'process_notification',
                      'watch_match': 'process_notification', 'watch_disabled': 'process_notification',
                      'heartbeat': 'process_notification', 'kanban-wake': 'kanban_wake'}
 
@@ -829,7 +829,7 @@ async def admit_automation(authority, adapter, event, identity, replaces=None, f
                                after=partial(authority._schedule_admitted, ref), refused=refused)
 
 
-_ROUTE_WAKE_PRODUCERS = frozenset({'kanban-wake', 'loop-tick'})
+_ROUTE_WAKE_PRODUCERS = frozenset({'kanban-wake', 'loop-tick', 'self-reminder'})
 
 
 def route_owner_lock(runner, session_id):
@@ -1076,7 +1076,8 @@ async def admit_route_wake(runner, adapter, source, text, producer, metadata=Non
         await authority.admit_automation(adapter, event, identity, replay=replay, coalesce=coalesce)
         return True
     from gateway.session_envelope import restore_native
-    envelope = committed_route_envelope(authority, entry)
+    envelope = (wake_route_envelope(authority, entry, (metadata or {}).get("requester_user_id"))
+                if producer == "self-reminder" else committed_route_envelope(authority, entry))
     if envelope is None:
         return False
     # The route's committed source, which ``snapshot_automation`` re-derives and compares.

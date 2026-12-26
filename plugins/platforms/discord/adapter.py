@@ -656,7 +656,7 @@ def _discord_ready_timeout_seconds() -> float:
     return 30.0
 
 
-from plugins.platforms.discord.archived_redirect import capture_live_trigger, resolve_text_send, PROGRESS_CONTRACT, make_redirect_progress, send_guarded_chunks, failed_guarded_chunks
+from plugins.platforms.discord.archived_redirect import claim_admission_turn, thread_access, closed_thread, send_prompt, reminder_destination, capture_live_trigger, resolve_text_send, PROGRESS_CONTRACT, make_redirect_progress, send_guarded_chunks, failed_guarded_chunks
 from plugins.platforms.discord.adapter_archived_status import archived_status_extra
 from plugins.platforms.discord.adapter_config_readers import (
     _DISCORD_PROMPT_TIMEOUT_DEFAULT, _DISCORD_PROMPT_TIMEOUT_MIN, _read_discord_prompt_timeout, _read_dm_role_auth_guild,
@@ -2774,6 +2774,8 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
             return SendResult(success=False, error="Not connected")
         try:
             channel = await self._resolve_channel(chat_id)
+            if await closed_thread(self, channel):
+                return SendResult(success=False, error="Archived thread edit skipped")
             msg = channel.get_partial_message(int(message_id))
             formatted = self.format_message(content)
             _preview_key = (str(chat_id), str(message_id))
@@ -3705,6 +3707,9 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
             except Exception as e:
                 logger.debug("[Discord] Admin notify via %s failed: %s", target, e)
 
+    claim_admission_turn = claim_admission_turn
+    reminder_destination = reminder_destination
+
     async def send_typing(self, chat_id: str, metadata=None) -> None:
         """Start a persistent typing loop (POST typing every 12s; indicator lasts ~10s).
         TYPING_START is unreliable for bots in DMs; 429 sleeps ``retry_after``; CancelledError ends it."""
@@ -3717,6 +3722,8 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
             try:
                 while True:
                     try:
+                        if await closed_thread(self, await self._resolve_channel(chat_id)):
+                            return
                         route = discord.http.Route(
                             "POST", "/channels/{channel_id}/typing", channel_id=chat_id,
                         )
@@ -4883,6 +4890,8 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
             thread = self._client.get_channel(thread_id_int)
             if thread is None:
                 thread = await self._client.fetch_channel(thread_id_int)
+            if await closed_thread(self, thread):
+                return False
         except Exception:
             logger.debug("[%s] Failed to resolve Discord thread %s for rename", self.name, thread_id, exc_info=True)
             return False
@@ -5003,20 +5012,7 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
         (send_kwargs, view)``, send, remember the message on the view. ``fail_log`` labels failures."""
         if not self._client or not DISCORD_AVAILABLE:
             return SendResult(success=False, error="Not connected")
-        try:
-            channel = await self._resolve_channel(_prompt_target_id(chat_id, metadata))
-            send_kwargs, view = build(channel)
-            if view is not None:
-                view.live_auth, view.answer_extra = self._component_live_auth, getattr(self.config, "extra", None) or {}
-                view.current_gates = self._current_gate_sets
-            msg = await channel.send(**send_kwargs)
-            if view is not None:
-                view._message = msg
-            return SendResult(success=True, message_id=str(msg.id))
-        except Exception as e:
-            if fail_log:
-                logger.warning("[%s] %s failed: %s", self.name, fail_log, e)
-            return SendResult(success=False, error=str(e))
+        return await send_prompt(self, _prompt_target_id(chat_id, metadata), metadata, build, fail_log)
 
     # Payload lives in plain content (embeds can be invisible on web/mobile). Properties: wording is read per send.
     @property
@@ -5719,7 +5715,7 @@ def _define_discord_view_classes() -> None:
             if resolved_msg is not None and self.resolved:
                 await interaction.response.send_message(resolved_msg, ephemeral=True)
                 return False
-            if not self._check_auth(interaction):
+            if not self._check_auth(interaction) or not await thread_access(self, interaction):
                 await interaction.response.send_message(unauth_msg, ephemeral=True)
                 return False
             denial = opener_refusal(self, interaction)
