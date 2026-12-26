@@ -2382,16 +2382,11 @@ def run_job(
     MUST call ``_teardown_cron_agent(agent)`` AFTER delivery (a torn-down async client can't
     deliver). ``extra_prompt``: per-fire context, never persisted.
 
-    ``defer_agent_teardown``: when a caller passes a list, ``run_job`` skips the agent's async-resource
-    teardown (``agent.close()`` + ``cleanup_stale_async_clients()``) in its ``finally`` block and instead
-    appends the live agent to that list. The caller is then responsible for calling
-    ``_teardown_cron_agent(agent)`` AFTER it has delivered the result. This closes the ordering window in
-    #58720 where delivery ran against a torn-down async client (defense-in-depth alongside the
-    interpreter-shutdown guard). When ``None`` (the default) teardown happens inline as before, so every
-    existing caller is unchanged.
-    ``extra_prompt``: optional per-run context from ``cronjob(action='run', prompt=...)`` (#57331). Appended
-    to the stored prompt for this fire only — never persisted to the job definition.
+    By default, teardown happens inline. Keep the agent alive through delivery
+    to avoid closing the delivery client early (#58720).
     """
+    if job.get("wake_me"):
+        raise ValueError("A reminder can only wake its chat")
     from gateway.session_cron import current_execution
     owner_execution = current_execution()
     if owner_execution is not None and owner_execution[2:] != (job['id'], execution_id):
@@ -2624,6 +2619,9 @@ def run_one_job(
     claim (callers use the store CAS) but keeps it alive. True if processed (a job failure is
     recorded via ``mark_job_run``), False on a deferral or processing error. ``cancel_event``: optional
     transport-level cancel (dashboard drain)."""
+    if job.get("wake_me"):
+        from cron.reminders.dispatch import fire
+        return fire(job, adapters, loop)
     # Every gateway path (built-in scheduler, external providers, and direct
     # API fires) crosses this seam.  Ensure the detached worker has a durable
     # attempt to adopt before any launch can occur.

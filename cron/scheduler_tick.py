@@ -98,6 +98,15 @@ def _pre_dispatch_housekeeping(_sched, headless: bool) -> None:
     _sched._maybe_reap_dead_owners()
 
 
+def _dispatch_reminders(due_jobs, adapters, loop):
+    wakes = [job for job in due_jobs if job.get("wake_me")]
+    if not wakes:
+        return due_jobs, 0
+    from cron.reminders.dispatch import fire  # health: allow PLC0415 -- delivery loads scheduler, which imports tick
+    fired = sum(bool(fire(job, adapters, loop)) for job in wakes)
+    return [job for job in due_jobs if not job.get("wake_me")], fired
+
+
 def _tick_admitted(
     verbose: bool = True, adapters=None, loop=None, sync: bool = True, *, can_dispatch=None,
     headless: bool = False):
@@ -167,6 +176,10 @@ def _tick_admitted(
         if verbose:
             _sched.logger.info("%s - %s job(s) due", _sched._hermes_now().strftime('%H:%M:%S'), len(due_jobs))
 
+        due_jobs, fired = _dispatch_reminders(due_jobs, adapters, loop)
+        if not due_jobs:
+            return fired
+
         # Advance next_run_at for recurring jobs FIRST, under the lock, before any execution
         # (at-most-once). Re-advancing running jobs keeps the grace window alive; mark_job_run
         # overwrites it on completion. Composes with the claim-time advance in claim_job_for_fire.
@@ -211,9 +224,9 @@ def _tick_admitted(
                     _sched.logger.error("Cron job future failed: %s", exc)
                     _results.append(False)
             _sched._sweep_mcp_orphans()
-            return sum(_results)
+            return fired + sum(_results)
 
         _sched._sweep_mcp_orphans_when_all_done(_all_futures)
-        return sum(_results)
+        return fired + sum(_results)
     finally:
         _sched._release_tick_lock(lock_fd)

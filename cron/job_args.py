@@ -60,9 +60,9 @@ def _first_fire_within_thread_horizon(
 
 def _origin_from_env(
     schedule: str | dict[str, Any] | None = None,
-    timezone: Optional[str] = None,
+    timezone: Optional[str] = None, *, wake_me: bool = False,
 ) -> Optional[dict[str, Optional[str]]]:
-    from gateway.session_context import async_delivery_supported, get_session_env
+    from gateway.session_context import async_delivery_supported, get_session_env, reminder_context
     origin_platform = get_session_env("HERMES_SESSION_PLATFORM")
     origin_chat_id = get_session_env("HERMES_SESSION_CHAT_ID")
     if not (origin_platform and origin_chat_id):
@@ -79,7 +79,7 @@ def _origin_from_env(
     # the job's first fire is within the conversation's remaining lifetime: under the
     # default reply_in_thread the exchange under a top-level message lives in exactly that
     # thread, so a near one-shot must deliver back into it.
-    if thread_id and origin_platform == "slack":
+    if thread_id and origin_platform == "slack" and not wake_me:
         message_id = get_session_env("HERMES_SESSION_MESSAGE_ID") or None
         if message_id and str(thread_id) == str(message_id):
             if _first_fire_within_thread_horizon(schedule, timezone):
@@ -99,7 +99,14 @@ def _origin_from_env(
         logger.debug(
             "Cron origin captured thread_id=%s for %s:%s",
             thread_id, origin_platform, origin_chat_id)
+    parent = None
+    if wake_me and origin_platform == "discord" and thread_id:
+        event, _ = reminder_context()
+        source = getattr(event, "source", None)
+        if source and source.chat_id == origin_chat_id and source.thread_id == thread_id:
+            parent = source.parent_chat_id
     return {
+        **({"parent_chat_id": parent} if parent else {}),
         "platform": origin_platform, "chat_id": origin_chat_id,
         "chat_name": get_session_env("HERMES_SESSION_CHAT_NAME") or None, "thread_id": thread_id,
         # Lets a delivery mirror resolve the participant's session in per-user-isolated groups.
@@ -506,6 +513,7 @@ def _validate_context_from_refs(refs: list[Any]) -> Optional[str]:
 
 # Optional fields echoed by _format_job only when truthy (order = JSON key order).
 _FORMAT_JOB_OPTIONAL_KEYS = (
+    "wake_me",
     "script", "reasoning_effort", "monitor_script", "monitor_url",
     "monitor_state", "no_agent", "enabled_toolsets", "workdir", "interpreter", "timezone")
 
