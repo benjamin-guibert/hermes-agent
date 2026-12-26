@@ -679,6 +679,7 @@ from plugins.platforms.discord.standalone_rest import (
     attachment_warnings, forum_result,
     multipart as _multipart, note_rest_post, post_paced as _post_paced, post_missing_caption, post_rest_file, post_rest_text,
     read_bytes_limited as _standalone_read_response_bytes_limited, resolve_rest_route)
+from plugins.platforms.discord.liveness import WebsocketProbe
 from plugins.platforms.discord.adapter_opus import load_opus_codec
 from plugins.platforms.discord.adapter_authorization import DiscordAuthorizationMixin, is_automated_message
 from plugins.platforms.discord.adapter_recovery import recovery_extra
@@ -792,14 +793,13 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
         self._max_latency_seconds = self._finite_positive_config_float(
             "websocket_max_latency_seconds", 30.0,
         )
-        # Dispatch-side liveness bound (#109521; rationale on ``on_socket_event_type``).
-        # 0 disables this dimension alone; ack-age/latency still guard. Default 4h mirrors the
-        # field-proven operator bound from the incident report; quiet guilds can go hours
-        # without a single DISPATCH event, so a short bound would force reconnect loops on
-        # healthy-but-idle installs (#109782).
+        self._resume_grace_seconds = self._finite_positive_config_float(
+            "websocket_resume_grace_seconds", 30.0,
+        )
         self._event_max_silence_seconds = self._finite_positive_config_float(
             "websocket_event_max_silence_seconds", 14400.0,
         )
+        self._probe: Optional[WebsocketProbe] = None
         self._liveness_task: Optional[asyncio.Task] = None
         self._liveness_notification_task: Optional[asyncio.Task] = None
         # True while disconnect() intentionally closes discord.py (done callback: shutdown vs crash).
@@ -839,19 +839,10 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
         return default if value is None or value == "" else value
 
     def _warn_liveness_config_disabled(self, key: str, raw: Any) -> None:
-        """Warn when a liveness knob value is unusable (#109521).
-
-        Unparsable config (`"15s"`, `nan`, `true`) silently mapped to 0 and turned the whole
-        watchdog off with no log line — indistinguishable from "the watchdog missed it".
-        An explicit ``0`` is an intentional opt-out and stays silent.
-        """
-        # This knob gates one dimension inside the health check, not the probe's startup
-        # guard, so an unusable value leaves ack-age/latency guarding (see _read_websocket_health).
-        scope = (
-            "the event-silence dimension of the websocket liveness probe"
-            if key == "websocket_event_max_silence_seconds"
-            else "the websocket liveness probe"
-        )
+        scope = {
+            "websocket_event_max_silence_seconds": "the event-silence dimension of the websocket liveness probe",
+            "websocket_resume_grace_seconds": "the websocket resume grace period",
+        }.get(key, "the websocket liveness probe")
         logger.warning(
             "[%s] Discord liveness knob %s=%r is not a usable positive number; "
             "%s is disabled by this value",
@@ -960,6 +951,9 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
             # Close any existing client first: a zombie client stays connected to the Discord gateway and
             # also fires on_message -> double responses (#18187).
             if self._client is not None:
+                self._disconnecting = True
+                await self._cancel_liveness_task()
+                await self._cancel_bot_task()
                 try:
                     if not self._client.is_closed():
                         await self._client.close()
@@ -993,19 +987,18 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
                 )
                 adapter_self._ensure_missed_message_backfill_task()  # stop replay, then opt-in backfill
 
-            @self._client.event
+            bot = self._client
+
+            @bot.event
             async def on_socket_event_type(event_type: str):
-                # Dispatch-side liveness stamp (#109521 incident 2): an ESTAB socket can keep
-                # ACKing heartbeats (op 11, no event type) while zero DISPATCH events are parsed,
-                # so every transport-side sample reads healthy for hours. discord.py dispatches
-                # ``socket_event_type`` for every parsed DISPATCH frame on every connection and it
-                # is NOT gated behind ``enable_debug_events`` (unlike ``on_socket_raw_receive`` —
-                # verified against discord.py 2.7.1 ``gateway.py``: ``received_message`` calls
-                # ``self._dispatch('socket_event_type', event)`` before the op-code switch, gated
-                # on a non-null ``t``). Heartbeat ACK frames carry ``t: null`` and skip that
-                # dispatch, so an ACKing-but-deaf socket leaves this stamp frozen while every
-                # transport-side check reads healthy.
-                adapter_self._last_dispatched_event_monotonic = time.perf_counter()
+                # discord.py dispatches every typed frame here, even without debug events.
+                # Heartbeat ACKs have no event type and cannot mask a deaf socket (#109521).
+                if adapter_self._client is not bot:
+                    return
+                now = time.perf_counter()
+                adapter_self._last_dispatched_event_monotonic = now
+                if probe := adapter_self._probe:
+                    probe.dispatch(getattr(bot, "ws", None), event_type, now)
 
             @self._client.event
             async def on_message(message: DiscordMessage):
@@ -1417,23 +1410,24 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
             return
         self._liveness_task = asyncio.create_task(self._liveness_loop())
 
-    # Reasons from ``_read_websocket_health`` that mean the transport is confirmed dead,
-    # not merely suspect: ``_liveness_loop`` escalates on the first such strike (#118487).
+    # Closed sockets bypass the soft threshold once the resume window expires (#118487).
     _TERMINAL_HEALTH_REASONS = frozenset({"socket_closed", "client_closed"})
 
     def _read_websocket_health(self, client: Any) -> tuple[bool, str]:
         """Return current Discord Gateway health without making a REST request."""
         try:
-            ready = bool(client.is_ready())
-        except Exception:
-            return False, "not_ready"
-        if not ready:
-            return False, "not_ready"
-        try:
             if client.is_closed():
                 return False, "client_closed"
         except Exception:
+            logger.debug("Cannot check Discord client closure", exc_info=True)
             return False, "client_closed"
+        try:
+            ready = bool(client.is_ready())
+        except Exception:
+            logger.debug("Cannot check Discord readiness", exc_info=True)
+            return False, "not_ready"
+        if not ready:
+            return False, "not_ready"
         websocket = getattr(client, "ws", None)
         try:
             socket_open = bool(websocket is not None and getattr(websocket, "open", False))
@@ -1474,12 +1468,17 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
         """Force a reconnect after repeated unhealthy Discord Gateway samples."""
         interval = self._liveness_interval_seconds
         threshold = self._liveness_failure_threshold
-        failures = 0
+        self._probe = WebsocketProbe(self.name, logger, threshold, self._resume_grace_seconds)
+        try:
+            await self._sample_gateway(self._probe, interval, threshold)
+        except asyncio.CancelledError:
+            return
+        finally:
+            self._probe = None
+
+    async def _sample_gateway(self, probe: WebsocketProbe, interval: float, threshold: int) -> None:
         while self._running:
-            try:
-                await asyncio.sleep(interval)
-            except asyncio.CancelledError:
-                return
+            await asyncio.sleep(probe.delay(interval, time.perf_counter()))
             client = self._client
             if not self._running or client is None or self._disconnecting:
                 # The probe must never disappear silently (#118487): an exit here leaves the
@@ -1491,31 +1490,18 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
                 return
             try:
                 healthy, reason = self._read_websocket_health(client)
+                socket = getattr(client, "ws", None) if healthy or reason == "socket_closed" else None
             except Exception:
                 # Fail closed: a discord.py attribute change must not kill this watchdog silently.
-                healthy = False
-                reason = "health_check_error"
-            if healthy:
-                if failures:
-                    # discord.py swaps in a fresh socket while resuming, so a transport-side
-                    # sample can read healthy again while events never resumed (#118487) —
-                    # logging the reset keeps that distinguishable from a dead probe task.
-                    logger.info(
-                        "[%s] Discord Gateway WebSocket healthy again after %d unhealthy sample(s)",
-                        self.name, failures,
-                    )
-                failures = 0
+                logger.debug("Cannot sample Discord WebSocket", exc_info=True)
+                socket, healthy, reason = None, False, "health_check_error"
+            failure = probe.sample(socket, healthy, reason, time.perf_counter())
+            if failure is None:
                 continue
-            failures += 1
-            logger.warning(
-                "[%s] Discord Gateway WebSocket unhealthy (%s, %d/%d)", self.name, reason, failures,
-                threshold,
-            )
-            # A closed transport is a confirmed death, not a suspicion: escalate on the
-            # first strike; soft signals keep the threshold (#118487).
-            terminal = reason in self._TERMINAL_HEALTH_REASONS
-            if failures < threshold and not terminal:
+            terminal = failure in self._TERMINAL_HEALTH_REASONS
+            if probe.failures < threshold and not terminal:
                 continue
+            reason, failures = failure, probe.failures
             # Mark recovery before closing: Bot.start()'s done callback must not overwrite this reason.
             self._disconnecting = True
             logger.error(
@@ -1536,7 +1522,11 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
     async def _notify_liveness_fatal_error(self, client: Any) -> None:
         """Close the failed client, then notify the runner outside the sampler (which must not
         await itself via ``disconnect()``); the runner owns the bounded teardown."""
-        failed_websocket = getattr(client, "ws", None)
+        try:
+            failed_websocket = getattr(client, "ws", None)
+        except Exception:
+            logger.debug("Cannot inspect failed Discord WebSocket", exc_info=True)
+            failed_websocket = None
         try:
             close_task = asyncio.create_task(client.close())
             try:
@@ -6496,6 +6486,7 @@ _YAML_WEBSOCKET_LIVENESS_KEYS = (
     ("websocket_liveness_failure_threshold", "liveness_failure_threshold", "HERMES_DISCORD_LIVENESS_FAILURE_THRESHOLD"),
     ("websocket_heartbeat_ack_max_age_seconds", None, None),
     ("websocket_max_latency_seconds", None, None),
+    ("websocket_resume_grace_seconds", None, None),
     ("websocket_event_max_silence_seconds", None, None),
     ("reconnect_hold_inbound", None, None),  # not a probe knob: hold inbound across that reconnect
 )
