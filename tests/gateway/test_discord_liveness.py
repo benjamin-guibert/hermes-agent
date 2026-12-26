@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -25,7 +26,7 @@ from tests.gateway.test_discord_connect import (
 _ensure_discord_mock()
 
 import plugins.platforms.discord.adapter as discord_platform
-from gateway.config import PlatformConfig
+from gateway.config import Platform, PlatformConfig, load_gateway_config
 from plugins.platforms.discord.adapter import DiscordAdapter
 
 
@@ -361,7 +362,7 @@ async def test_disconnect_cancels_liveness_task(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reason", ["socket_closed", "client_closed"])
 async def test_closed_transport_first_strike_forces_reconnect(monkeypatch, caplog, reason):
-    """A closed transport is a confirmed death — strike 1 must reconnect (#118487).
+    """A closed client or a socket with grace disabled must reconnect on strike 1 (#118487).
 
     Pre-fix, the first ``socket_closed`` strike logged ``1/2`` and waited for a
     confirming strike that never came: discord.py swaps in a fresh socket while
@@ -370,6 +371,9 @@ async def test_closed_transport_first_strike_forces_reconnect(monkeypatch, caplo
     the multi-hour event-silence default elapses.
     """
     adapter = _make_adapter(monkeypatch, interval=0.01, threshold=2)
+    if reason == "socket_closed":
+        adapter.config.extra["websocket_resume_grace_seconds"] = 0
+        adapter = DiscordAdapter(adapter.config)
     handler = AsyncMock()
     adapter.set_fatal_error_handler(handler)
 
@@ -474,3 +478,261 @@ async def test_probe_exit_after_mark_disconnected_is_logged_at_info(monkeypatch,
     handler.assert_not_called()
 
     await adapter.disconnect()
+
+
+class _ProbeClock:
+    """Advance only the adapter's sample timer, leaving the bot task on asyncio."""
+
+    def __init__(self, monkeypatch):
+        self.now = time.perf_counter()
+        self.delays = []
+        self.wake = asyncio.Event()
+        module = SimpleNamespace(**vars(asyncio))
+        module.sleep = self.sleep
+        monkeypatch.setattr(discord_platform, "asyncio", module)
+        monkeypatch.setattr(discord_platform, "time", Mock(wraps=time, perf_counter=lambda: self.now))
+
+    async def sleep(self, delay):
+        self.delays.append(delay)
+        await self.wake.wait()
+        self.wake.clear()
+
+    async def tick(self, seconds):
+        self.now += seconds
+        self.wake.set()
+        await asyncio.sleep(0)
+
+
+@asynccontextmanager
+async def _closed_probe(monkeypatch, interval=15, adapter=None):
+    if adapter is None:
+        adapter = _make_adapter(monkeypatch, interval=interval, threshold=2, max_ack_age=600)
+    fatal = AsyncMock()
+    adapter.set_fatal_error_handler(fatal)
+    monkeypatch.setattr(adapter, "_run_post_connect_initialization", AsyncMock())
+    await _connect(adapter, monkeypatch, _live_bot_factory())
+    await adapter._cancel_liveness_task()
+    bot = adapter._client
+    bot.ws.open = False
+    clock = _ProbeClock(monkeypatch)
+    adapter._start_liveness_probe()
+    try:
+        await clock.tick(interval)
+        yield adapter, bot, clock, fatal
+    finally:
+        await adapter.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_r1_closed_sample_then_resumed_one_second_later(monkeypatch):
+    async with _closed_probe(monkeypatch, interval=1) as (adapter, bot, clock, fatal):
+        clock.now += 1
+        _set_websocket_health(bot)
+        await bot._events["on_socket_event_type"]("RESUMED")
+        await clock.tick(0)
+        await clock.tick(30)
+        assert not adapter._liveness_task.done(), adapter.fatal_error_message
+        fatal.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event", [None, "MESSAGE_CREATE", "READY", "old", "swapped", "unhealthy"])
+async def test_r2_recovery_requires_resumed_on_the_healthy_replacement(monkeypatch, event):
+    async with _closed_probe(monkeypatch) as (adapter, bot, clock, fatal):
+        if event == "old":
+            await bot._events["on_socket_event_type"]("RESUMED")
+        _set_websocket_health(bot)
+        if event in ("swapped", "unhealthy"):
+            await bot._events["on_socket_event_type"]("RESUMED")
+            if event == "swapped":
+                _set_websocket_health(bot)
+            else:
+                bot._gateway_ready = False
+        elif event and event != "old":
+            await bot._events["on_socket_event_type"](event)
+        await clock.tick(15)
+        assert not adapter.has_fatal_error
+        await clock.tick(15)
+        assert adapter.fatal_error_message == "Discord Gateway WebSocket health check failed: socket_closed"
+        await _wait_until(lambda: fatal.called, "no reconnect after grace")
+        assert bot.is_closed()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interval", [10, 23, 60])
+async def test_r3_deadline_caps_sleep_and_survives_soft_samples(monkeypatch, interval):
+    async with _closed_probe(monkeypatch, interval) as (adapter, bot, clock, fatal):
+        elapsed = 0
+        while elapsed < 30:
+            delay = min(interval, 30 - elapsed)
+            assert clock.delays[-1] == pytest.approx(delay)
+            _set_websocket_health(bot, ready=elapsed != 0)
+            bot.ws._keep_alive = None
+            elapsed += delay
+            await clock.tick(delay)
+            assert adapter.has_fatal_error == (elapsed == 30)
+        assert adapter.fatal_error_code == "discord_websocket_health_stale"
+        assert adapter.fatal_error_message == "Discord Gateway WebSocket health check failed: socket_closed"
+        await _wait_until(lambda: fatal.called, "no fatal notification")
+        fatal.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_r4_client_closed_is_immediate_even_when_not_ready_in_grace(monkeypatch):
+    adapter = _make_adapter(monkeypatch, interval=15, threshold=4)
+    async with _closed_probe(monkeypatch, adapter=adapter) as (adapter, bot, clock, _):
+        bot._closed = True
+        bot._gateway_ready = False
+        await clock.tick(15)
+        assert adapter.fatal_error_message == "Discord Gateway WebSocket health check failed: client_closed"
+
+
+@pytest.mark.asyncio
+async def test_r5_second_close_preserves_deadline_and_invalidates_proof(monkeypatch):
+    async with _closed_probe(monkeypatch, interval=10) as (adapter, bot, clock, _):
+        _set_websocket_health(bot)
+        await bot._events["on_socket_event_type"]("RESUMED")
+        await clock.tick(10)
+        _set_websocket_health(bot, socket_open=False)
+        await clock.tick(10)
+        assert not adapter.has_fatal_error
+        _set_websocket_health(bot)
+        await bot._events["on_socket_event_type"]("RESUMED")
+        bot.ws.open = False
+        await clock.tick(10)
+        bot.ws.open = True
+        await clock.tick(10)
+        assert not adapter.has_fatal_error
+        await clock.tick(10)
+        assert adapter.fatal_error_message == "Discord Gateway WebSocket health check failed: socket_closed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("restart", ["cancel", "connect", "disconnect"])
+async def test_r6_restart_discards_window_and_old_client_events(monkeypatch, restart):
+    async with _closed_probe(monkeypatch) as (adapter, old, clock, _):
+        _set_websocket_health(old, ready=False)
+        await old._events["on_socket_event_type"]("RESUMED")
+        await clock.tick(15)
+        if restart == "cancel":
+            await adapter._cancel_liveness_task()
+            adapter._start_liveness_probe()
+        else:
+            if restart == "disconnect":
+                await adapter.disconnect()
+            await _connect(adapter, monkeypatch, _live_bot_factory())
+        bot = adapter._client
+        _set_websocket_health(bot, socket_open=False)
+        await clock.tick(15)
+        assert not adapter.has_fatal_error
+        _set_websocket_health(bot)
+        if old is not bot:
+            await old._events["on_socket_event_type"]("RESUMED")
+        await clock.tick(15)
+        assert not adapter.has_fatal_error
+        await clock.tick(15)
+        assert adapter.fatal_error_message == "Discord Gateway WebSocket health check failed: socket_closed"
+
+
+@pytest.mark.asyncio
+async def test_r7_one_warning_then_recovery_or_original_error(monkeypatch, caplog):
+    with caplog.at_level("INFO", logger=discord_platform.__name__):
+        async with _closed_probe(monkeypatch) as (_adapter, bot, clock, _):
+            _set_websocket_health(bot)
+            clock.now += 1
+            await bot._events["on_socket_event_type"]("RESUMED")
+            await clock.tick(14)
+            bot.ws.open = False
+            await clock.tick(15)
+            await clock.tick(15)
+            await clock.tick(15)
+            messages = [(r.levelname, r.getMessage()) for r in caplog.records
+                        if "Discord Gateway WebSocket" in r.getMessage()]
+            assert [level for level, _ in messages] == ["WARNING", "INFO", "WARNING", "ERROR"]
+            assert "RESUMED" in messages[1][1] and "15.0s" in messages[1][1]
+            assert messages[-1][1] == (
+                "[Discord] Discord Gateway WebSocket transport closed (socket_closed, 1/2); forcing reconnect"
+            )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", [0, "bad", -1, True, ".inf", 45])
+async def test_r8_yaml_grace_controls_only_closed_socket_wait(monkeypatch, tmp_path, caplog, value):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    (tmp_path / "config.yaml").write_text(
+        f"discord:\n  websocket_resume_grace_seconds: {value}\n", encoding="utf-8"
+    )
+    extra = load_gateway_config().platforms[Platform.DISCORD].extra
+    adapter = DiscordAdapter(PlatformConfig(enabled=True, token="test-token", extra=extra))
+    async with _closed_probe(monkeypatch, adapter=adapter) as (adapter, _bot, clock, _):
+        assert ("websocket_resume_grace_seconds" in caplog.text) == (value not in (0, 45))
+        if value == 45:
+            await clock.tick(15)
+            await clock.tick(15)
+            assert not adapter.has_fatal_error
+            await clock.tick(15)
+        assert adapter.fatal_error_message == "Discord Gateway WebSocket health check failed: socket_closed"
+
+
+@pytest.mark.asyncio
+async def test_ready_then_resume_cannot_recover_the_original_session(monkeypatch):
+    async with _closed_probe(monkeypatch) as (adapter, bot, clock, _):
+        _set_websocket_health(bot)
+        await bot._events["on_socket_event_type"]("READY")
+        bot.ws.open = False
+        await clock.tick(15)
+        _set_websocket_health(bot)
+        await bot._events["on_socket_event_type"]("RESUMED")
+        await clock.tick(15)
+        assert adapter.fatal_error_message == "Discord Gateway WebSocket health check failed: socket_closed"
+
+
+@pytest.mark.asyncio
+async def test_connect_stops_inflight_resume_before_starting_another_bot(monkeypatch):
+    async with _closed_probe(monkeypatch) as (adapter, old, _clock, _):
+        old_task = adapter._bot_task
+        # A handshake in progress can outlive close() on the previous socket.
+        old.close = AsyncMock()
+        try:
+            await _connect(adapter, monkeypatch, _live_bot_factory())
+            assert old_task.done()
+        finally:
+            old._never.set()
+            await asyncio.gather(old_task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_unreadable_socket_cannot_kill_the_probe_during_grace(monkeypatch):
+    async with _closed_probe(monkeypatch) as (adapter, _bot, clock, fatal):
+        def unavailable(_bot):
+            raise RuntimeError("socket unavailable")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(_LiveBot, "ws", property(unavailable), raising=False)
+            await clock.tick(15)
+            await clock.tick(15)
+            await _wait_until(lambda: fatal.called, "no reconnect after socket lookup failed")
+        assert adapter.fatal_error_message == "Discord Gateway WebSocket health check failed: socket_closed"
+
+
+@pytest.mark.asyncio
+async def test_late_resume_before_delayed_timer_callback_is_rejected(monkeypatch):
+    async with _closed_probe(monkeypatch, interval=60) as (adapter, bot, clock, _):
+        clock.now += 31
+        _set_websocket_health(bot)
+        await bot._events["on_socket_event_type"]("RESUMED")
+        await clock.tick(0)
+        assert adapter.fatal_error_message == "Discord Gateway WebSocket health check failed: socket_closed"
+
+
+@pytest.mark.asyncio
+async def test_soft_failures_after_recovery_still_need_two_samples(monkeypatch):
+    async with _closed_probe(monkeypatch) as (adapter, bot, clock, _):
+        _set_websocket_health(bot)
+        await bot._events["on_socket_event_type"]("RESUMED")
+        await clock.tick(15)
+        bot._gateway_ready = False
+        await clock.tick(15)
+        assert not adapter.has_fatal_error
+        await clock.tick(15)
+        assert adapter.fatal_error_message == "Discord Gateway WebSocket health check failed: not_ready"
