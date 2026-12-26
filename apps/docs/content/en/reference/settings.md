@@ -626,6 +626,7 @@ A flag lasts for one launch. API keys and other secrets are variables, not setti
 | `discord.websocket_liveness_failure_threshold` | `2` |  |  | [Environment Variables](./environment-variables.md) |
 | `discord.websocket_liveness_interval_seconds` | `15` |  |  | [Environment Variables](./environment-variables.md) |
 | `discord.websocket_max_latency_seconds` | `30` |  |  | [Discord](../user-guide/messaging/discord.md) |
+| `discord.websocket_resume_grace_seconds` | `30` |  |  | [Discord](../user-guide/messaging/discord.md) |
 
 ## display [#display]
 
