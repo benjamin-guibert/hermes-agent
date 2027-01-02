@@ -88,12 +88,12 @@ def _approval_event_choices(*, smart_denied: bool, allow_session: bool, allow_pe
 
 
 def _approval_request_event(run_id: str, approval_data: Optional[dict[str, Any]], **fields: Any) -> dict[str, Any]:
-    """The ``approval.request`` every surface emits (runs bridge, session stream, chat completions): display text
-    redacted before egress (#48456), the ``_run_event`` envelope, and the ``choices`` ``POST .../approval`` accepts."""
+    """The ``approval.request`` every surface emits (runs bridge, session stream, chat completions): redacted
+    display text (#48456), the ``_run_event`` envelope, and the ``choices`` ``POST .../approval`` accepts."""
     from gateway.platforms.api_server_runs import _run_event
     from gateway.run import _redact_approval_command
     from tools.connectors.effects import redact_effect
-    event = dict(approval_data or {})  # consent prompts (MCP, vault) carry server/model text in the description
+    event = {k: v for k, v in (approval_data or {}).items() if k != "full_texts"}  # those are for file attachments
     event.update({k: (redact_effect if k == "effect" else _redact_approval_command)(event[k])
                   for k in ("command", "description", "effect") if k in event})
     event.update(_run_event(run_id, "approval.request", **fields, choices=_approval_event_choices(

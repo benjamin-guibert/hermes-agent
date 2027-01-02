@@ -762,6 +762,7 @@ gateway:
     schedule_text_choice_always: "`{prefix}approve always` az új feladatok mindenkori engedélyezéséhez"
     schedule_truncated_full_above: "Rövidített előnézet: a teljes feladat ({total} karakter) a fenti üzenetben van."
     schedule_truncated_deny_only: "Rövidített előnézet ({total} karakter), és a teljes feladat itt nem jeleníthető meg, ezért csak az Elutasítás érhető el. Nézd át a CLI-ben vagy az asztali alkalmazásban."
+    schedule_edit_truncated_deny_only: "Ez a módosítás túl hosszú ahhoz, hogy itt engedélyezd: a módosult sorok ({total} karakter) nem férnek el a csevegés üzeneteiben, ezért csak az Elutasítás érhető el. Kérj kisebb módosításokat, vagy nézd át a CLI-ben vagy az asztali appban."
     schedule_timed_out_card_body: "{notice}\n```\n{command}\n```"
     schedule_text_body: "{heading}\n```\n{command}\n```\n\n"
 
@@ -1158,6 +1159,7 @@ platform:
       [A válasz streamelés után átalakítva]
   discord:
     approval:
+      texts_not_attached: "A teljes régi és új szöveget nem sikerült csatolni. Minden módosítás fent látható."
       question: "Szeretnéd, hogy a Hermes lefuttassa ezt a parancsot?"
       requested_command_label: "Kért parancs:"
       confirm_title: "Megerősítés"

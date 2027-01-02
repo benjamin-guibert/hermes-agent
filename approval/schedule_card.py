@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from agent.redact import redact_approval_display
 from approval import context as approval_context
 from approval.context import _get_session_platform, _should_fall_through_to_cli_approval, get_current_session_key
 from approval.gate import (_ACTION_GATE, _entry_for_request, _gateway_notify_cb, _gateway_queues, _human_decision,
@@ -138,15 +139,17 @@ def schedule_card_skip_reason(*, platform: str | None = None, session_key: str |
 
 
 def ask_schedule_card(*, display_target: str, description: str, pattern_key: str, kind: str, once_only: bool,
-                      jobs: list | None) -> dict:
+                      jobs: list | None, full_texts: dict[str, str] | None = None) -> dict:
     """Put one "Schedule this job?" / "Change this job?" card in front of the person and return the gate's
     result. Not ``_run_approval_gate``: yolo and ``approvals.mode: off`` waive command prompts, not consent
-    to a job that acts later, unwatched; the caller has already checked ``schedule_card_skip_reason``."""
+    to a job that acts later, unwatched; the caller has already checked ``schedule_card_skip_reason``.
+    *full_texts* (an edit's whole old and new text) rides on the card's data for a surface that can attach files."""
     approval_callback, is_cli, is_gateway, is_ask = _presence()
     return _human_decision(
         _ACTION_GATE, command=display_target, description=description, pattern_key=pattern_key,
         pattern_keys=[pattern_key], session_key=get_current_session_key(), approval_callback=approval_callback,
-        is_cli=is_cli, is_gateway=is_gateway, is_ask=is_ask, kind=kind, once_only=once_only, jobs=jobs)
+        is_cli=is_cli, is_gateway=is_gateway, is_ask=is_ask, kind=kind, once_only=once_only, jobs=jobs,
+        full_texts=full_texts and {name: redact_approval_display(text) for name, text in full_texts.items()})
 
 
 def _card_answerable() -> bool:

@@ -753,6 +753,7 @@ gateway:
     schedule_text_choice_always: "`{prefix}approve always` om nuwe take altyd toe te laat"
     schedule_truncated_full_above: "Voorskou verkort: die volledige taak ({total} karakters) is in die boodskap hierbo."
     schedule_truncated_deny_only: "Voorskou verkort ({total} karakters) en die volledige taak kon nie hier gewys word nie, dus word slegs Weier aangebied. Hersien dit in die CLI of die rekenaartoep."
+    schedule_edit_truncated_deny_only: "Hierdie verandering is te lank om hier toe te laat: die veranderde reëls ({total} karakters) pas nie in die boodskappe wat hierdie klets kan wys nie, dus word slegs Weier aangebied. Vra vir kleiner veranderinge, of hersien dit in die CLI of die rekenaartoep."
     schedule_timed_out_card_body: "{notice}\n```\n{command}\n```"
     schedule_text_body: "{heading}\n```\n{command}\n```\n\n"
   notify:
@@ -1141,6 +1142,7 @@ platform:
     transformed_notice: "\n\n[Antwoord getransformeer na stroming]\n"
   discord:
     approval:
+      texts_not_attached: "Die volledige ou en nuwe teks kon nie aangeheg word nie. Elke verandering word hierbo gewys."
       question: "Wil jy hê Hermes moet hierdie opdrag uitvoer?"
       requested_command_label: "Aangevraagde opdrag:"
       confirm_title: "Bevestig"

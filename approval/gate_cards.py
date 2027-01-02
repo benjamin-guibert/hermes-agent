@@ -1,9 +1,11 @@
 """Payload helpers for the cards :mod:`approval.gate` puts in front of a person."""
 
 
-def _kind_field(kind: str, jobs: list | None = None) -> dict:
-    """The card fields: none for a command (its payload is unchanged), ``jobs`` only on a batched card."""
-    return {**({} if kind == "command" else {"kind": kind}), **({"jobs": jobs} if jobs else {})}
+def _kind_field(kind: str, jobs: list | None = None, full_texts: dict | None = None) -> dict:
+    """The card fields: none for a command (its payload is unchanged), ``jobs`` only on a batched card,
+    ``full_texts`` (redacted) only on an edit of a job with a long text."""
+    return {**({} if kind == "command" else {"kind": kind}), **({"jobs": jobs} if jobs else {}),
+            **({"full_texts": full_texts} if full_texts else {})}
 
 
 def _kept_jobs(result: dict, jobs: list | None, include) -> dict:

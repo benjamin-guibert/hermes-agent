@@ -50,8 +50,9 @@ _SCHEDULE_KEYS = (
 # deadline, timeout, the "change it" choice); the rest (Allow, the body layout) is the schedule card's.
 _SCHEDULE_EDIT_OWN = frozenset({
     "gateway.exec_approval.header", "gateway.exec_approval.deadline", "gateway.exec_approval.timed_out_notice",
-    "gateway.exec_approval.text_choice_once", "platform.discord.approval.question",
-    "platform.slack.approval.fallback_text", "platform.matrix.approval.typed_hint_once"})
+    "gateway.exec_approval.text_choice_once", "gateway.exec_approval.truncated_deny_only",
+    "platform.discord.approval.question", "platform.slack.approval.fallback_text",
+    "platform.matrix.approval.typed_hint_once"})
 
 
 # A card proposing several jobs speaks of them in the plural where the words count jobs (header,
@@ -63,7 +64,8 @@ _SCHEDULE_BATCH_OWN = frozenset({
 
 
 # A paid job reads its own words where they name what is at stake; the buttons and body layout are the schedule card's.
-_SPEND_OWN = _SCHEDULE_EDIT_OWN | {"platform.discord.approval.requested_command_label"}
+_SPEND_OWN = (_SCHEDULE_EDIT_OWN - {"gateway.exec_approval.truncated_deny_only"}) | {
+    "platform.discord.approval.requested_command_label"}
 
 
 def _sibling(key: str, prefix: str) -> str:

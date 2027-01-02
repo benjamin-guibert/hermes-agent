@@ -753,6 +753,7 @@ gateway:
     schedule_text_choice_always: "`{prefix}approve always`, чтобы всегда разрешать новые задачи"
     schedule_truncated_full_above: "Предпросмотр сокращён: полная задача ({total} символов) — в сообщении выше."
     schedule_truncated_deny_only: "Предпросмотр сокращён ({total} символов), а полную задачу здесь показать не удалось, поэтому доступно только «Отклонить». Проверьте её в CLI или настольном приложении."
+    schedule_edit_truncated_deny_only: "Это изменение слишком длинное, чтобы разрешить его здесь: изменённые строки ({total} символов) не помещаются в сообщения этого чата, поэтому доступно только отклонение. Попросите изменения поменьше или проверьте его в CLI или настольном приложении."
     schedule_timed_out_card_body: "{notice}\n```\n{command}\n```"
     schedule_text_body: "{heading}\n```\n{command}\n```\n\n"
   notify:
@@ -1141,6 +1142,7 @@ platform:
     transformed_notice: "\n\n[Ответ преобразован после потокового вывода]\n"
   discord:
     approval:
+      texts_not_attached: "Не удалось прикрепить полные старый и новый тексты. Все изменения показаны выше."
       question: "Разрешить Hermes выполнить эту команду?"
       requested_command_label: "Запрошенная команда:"
       confirm_title: "Подтверждение"

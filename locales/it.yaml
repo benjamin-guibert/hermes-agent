@@ -753,6 +753,7 @@ gateway:
     schedule_text_choice_always: "`{prefix}approve always` per consentire sempre nuove attività"
     schedule_truncated_full_above: "Anteprima abbreviata: l'attività completa ({total} caratteri) è nel messaggio sopra."
     schedule_truncated_deny_only: "Anteprima abbreviata ({total} caratteri) e l'attività completa non è stata mostrata qui, quindi è disponibile solo Nega. Controllala nella CLI o nell'app desktop."
+    schedule_edit_truncated_deny_only: "Questa modifica è troppo lunga per consentirla qui: le righe modificate ({total} caratteri) non entrano nei messaggi di questa chat, quindi è disponibile solo Nega. Chiedi modifiche più piccole o controllala nella CLI o nell'app desktop."
     schedule_timed_out_card_body: "{notice}\n```\n{command}\n```"
     schedule_text_body: "{heading}\n```\n{command}\n```\n\n"
   notify:
@@ -1141,6 +1142,7 @@ platform:
     transformed_notice: "\n\n[Risposta trasformata dopo lo streaming]\n"
   discord:
     approval:
+      texts_not_attached: "Non è stato possibile allegare i testi completi vecchio e nuovo. Ogni modifica è mostrata sopra."
       question: "Vuoi che Hermes esegua questo comando?"
       requested_command_label: "Comando richiesto:"
       confirm_title: "Conferma"

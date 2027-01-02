@@ -753,6 +753,7 @@ gateway:
     schedule_text_choice_always: "`{prefix}approve always` para permitir siempre tareas nuevas"
     schedule_truncated_full_above: "Vista previa acortada: la tarea completa ({total} caracteres) está en el mensaje de arriba."
     schedule_truncated_deny_only: "Vista previa acortada ({total} caracteres) y la tarea completa no se pudo mostrar aquí, así que solo se ofrece Denegar. Revísala en la CLI o en la app de escritorio."
+    schedule_edit_truncated_deny_only: "Este cambio es demasiado largo para permitirlo aquí: sus líneas modificadas ({total} caracteres) no caben en los mensajes de este chat, así que solo se ofrece Denegar. Pide cambios más pequeños o revísalo en la CLI o en la app de escritorio."
     schedule_timed_out_card_body: "{notice}\n```\n{command}\n```"
     schedule_text_body: "{heading}\n```\n{command}\n```\n\n"
   notify:
@@ -1141,6 +1142,7 @@ platform:
     transformed_notice: "\n\n[Respuesta transformada después del streaming]\n"
   discord:
     approval:
+      texts_not_attached: "No se pudieron adjuntar los textos completos anterior y nuevo. Todos los cambios se muestran arriba."
       question: "¿Quieres que Hermes ejecute este comando?"
       requested_command_label: "Comando solicitado:"
       confirm_title: "Confirmar"

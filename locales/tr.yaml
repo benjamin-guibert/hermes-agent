@@ -753,6 +753,7 @@ gateway:
     schedule_text_choice_always: "Yeni görevlere her zaman izin vermek için `{prefix}approve always`"
     schedule_truncated_full_above: "Önizleme kısaltıldı: tam görev ({total} karakter) yukarıdaki mesajda."
     schedule_truncated_deny_only: "Önizleme kısaltıldı ({total} karakter) ve tam görev burada gösterilemedi, bu yüzden yalnızca Reddet sunuluyor. CLI'de veya masaüstü uygulamasında incele."
+    schedule_edit_truncated_deny_only: "Bu değişiklik burada izin vermek için çok uzun: değişen satırlar ({total} karakter) bu sohbetin gösterebileceği mesajlara sığmıyor, bu yüzden yalnızca Reddet sunuluyor. Daha küçük değişiklikler iste veya CLI'de ya da masaüstü uygulamasında incele."
     schedule_timed_out_card_body: "{notice}\n```\n{command}\n```"
     schedule_text_body: "{heading}\n```\n{command}\n```\n\n"
   notify:
@@ -1141,6 +1142,7 @@ platform:
     transformed_notice: "\n\n[Yanıt akıştan sonra dönüştürüldü]\n"
   discord:
     approval:
+      texts_not_attached: "Eski ve yeni metnin tamamı eklenemedi. Her değişiklik yukarıda gösteriliyor."
       question: "Hermes bu komutu çalıştırsın mı?"
       requested_command_label: "İstenen komut:"
       confirm_title: "Onayla"

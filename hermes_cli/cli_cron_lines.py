@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import shlex
 
+from cron.text_edits import changes as text_changes
 from hermes_cli.cli_commands_session_tools import _lines, _t
 
 
@@ -164,9 +165,10 @@ def _edit_lines(subcommand: str, opts: dict) -> list[str]:
         existing_skills = list(existing.get("skills") or ([existing["skill"]] if existing.get("skill") else []))
         final_skills = [skill for skill in existing_skills if skill not in remove_skills]
         final_skills += [skill for skill in add_skills if skill not in final_skills]
-    result = _cron(
-        action="update", job_id=job_id, schedule=opts["schedule"], prompt=opts["prompt"],
-        name=opts["name"], deliver=opts["deliver"], repeat=opts["repeat"], skills=final_skills)
+    with text_changes.written_by("command line"):
+        result = _cron(
+            action="update", job_id=job_id, schedule=opts["schedule"], prompt=opts["prompt"],
+            name=opts["name"], deliver=opts["deliver"], repeat=opts["repeat"], skills=final_skills)
     if not result.get("success"):
         return [_t("cron.update_failed", error=result.get("error"))]
     job = result["job"]

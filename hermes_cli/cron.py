@@ -4,7 +4,7 @@ import contextlib
 import json
 import re
 import sys
-from datetime import timezone, UTC
+from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -383,19 +383,73 @@ def _delivery_outcome_label(outcome: Optional[str]) -> str:
     return color(label, label_color)
 
 
+def _since(value: str) -> Optional[timedelta]:
+    match = re.fullmatch(r"([0-9]{1,6})([dh])", value)
+    if not match:
+        print("Use a duration such as 7d or 12h.", file=sys.stderr)
+        return None
+    return timedelta(hours=int(match[1]) * (24 if match[2] == "d" else 1))
+
+
+def cron_text_changes(args):
+    """Read only: each saved change of a job's text in the current profile, old and new."""
+    from cron.jobs import _current_cron_store, _peek_jobs_unlocked
+    from cron.text_edits import changes, diff
+
+    if (since := _since(args.since)) is None:
+        return 2
+    try:
+        rows = changes.rows(_current_cron_store().cron_dir, _peek_jobs_unlocked, since)
+    except (OSError, ValueError, OverflowError, KeyError) as exc:
+        print(f"Cannot read the text changes: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=True))
+        return 0
+    if not rows:
+        print("No text changes in this period.")
+    for row in rows:
+        if row["result"] == "unreadable":
+            print(f"{row['file']}  cannot be read")
+            continue
+        print(f"{row['at']}  {row['job_name']} ({row['job_id']})  {row['user']}, {row['source']}, "
+              f"{'asked' if row['asked'] else 'no question'}{', unattended' if row['unattended'] else ''}{'' if row['result'] == 'saved' else ', ' + row['result']}")
+        print("\n".join(f"  {line}" for line in diff.changed_lines(row["old"], row["new"]).split("\n")))
+    return 0
+
+
+def cron_text_clearance(args):
+    """Read only: one ready entry per job for the list of jobs whose text an agent may correct with no question."""
+    from cron.jobs import _current_cron_store, _peek_jobs_unlocked
+    from cron.text_edits import clearance
+
+    store = _current_cron_store().jobs_file
+    try:
+        jobs = _peek_jobs_unlocked()
+        if jobs is None and store.exists():
+            raise ValueError(f"{store} cannot be read")
+        entries = clearance.list_entries(store, jobs) if jobs else []
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"Cannot read the jobs: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(entries, ensure_ascii=False, indent=2))
+        return 0
+    for entry in entries:
+        print(f"{entry['job_id']}  {entry['job_name']}  {entry['user']}  {entry.get('hash') or entry['error']}")
+    print(f"{len(entries)} jobs. This command changes nothing; the list is {clearance.CLEARANCE_FILE}, and only root writes it.")
+    return 0
+
+
 def cron_reminders(args):
     """Read only the current profile's private reminder history."""
-    from datetime import datetime, timedelta
     from cron.reminders.history import records
     from hermes_time import now
 
-    match = re.fullmatch(r"([0-9]{1,6})([dh])", args.since)
-    if not match:
-        print("Use a duration such as 7d or 12h.", file=sys.stderr)
+    if (since := _since(args.since)) is None:
         return 2
-    hours = int(match[1]) * (24 if match[2] == "d" else 1)
     try:
-        cutoff = now() - timedelta(hours=hours)
+        cutoff = now() - since
         rows = [r for r in records().values() if datetime.fromisoformat(r["created_at"]) >= cutoff]
     except (OSError, ValueError, OverflowError, KeyError) as exc:
         print(f"Cannot read reminders: {exc}", file=sys.stderr)
@@ -947,6 +1001,7 @@ def cron_create(args):
 
 def cron_edit(args):
     from cron.jobs import AmbiguousJobReference, resolve_job_ref
+    from cron.text_edits import changes as text_changes
     try:
         job = resolve_job_ref(args.job_id)
     except AmbiguousJobReference as exc:
@@ -970,10 +1025,11 @@ def cron_edit(args):
     elif add_skills or remove_skills:
         final_skills = [skill for skill in existing_skills if skill not in remove_skills]
         final_skills += [skill for skill in add_skills if skill not in final_skills]
-    result = _cron_api(action="update", job_id=args.job_id,
-                       schedule=getattr(args, "schedule", None),
-                       prompt=getattr(args, "prompt", None), skills=final_skills,
-                       no_agent=getattr(args, "no_agent", None), **_job_api_kwargs(args))
+    with text_changes.written_by("command line"):
+        result = _cron_api(action="update", job_id=args.job_id,
+                           schedule=getattr(args, "schedule", None),
+                           prompt=getattr(args, "prompt", None), skills=final_skills,
+                           no_agent=getattr(args, "no_agent", None), **_job_api_kwargs(args))
     if not result.get("success"):
         print(color(f"Failed to update job: {result.get('error', 'unknown error')}", Colors.RED))
         return 1
@@ -1132,6 +1188,8 @@ _CRON_SUBCOMMANDS = {
     "doctor": lambda a: cron_doctor(),
     "tick": lambda a: cron_tick(),
     "reminders": cron_reminders,
+    "text-changes": cron_text_changes,
+    "text-clearance": cron_text_clearance,
     "runs": lambda a: cron_runs(getattr(a, "job_id", None), getattr(a, "limit", 20)) or 0,
     "incidents": lambda a: cron_incidents(a),
     "notepad": lambda a: cron_notepad(a),
@@ -1155,5 +1213,5 @@ def cron_command(args):
     if handler is not None:
         return handler(args)
     print(f"Unknown cron command: {subcmd}\n"
-          "Usage: hermes cron [list|create|edit|pause|resume|run|cancel|remove|status|runs|reminders|doctor|tick]")
+          "Usage: hermes cron [list|create|edit|pause|resume|run|cancel|remove|status|runs|reminders|text-changes|text-clearance|doctor|tick]")
     sys.exit(1)

@@ -49,6 +49,12 @@ def build_cron_parser(subparsers, *, cmd_cron: Callable) -> None:
     reminders = cron_subparsers.add_parser("reminders", help="Review reminders saved without a card")
     reminders.add_argument("--since", default="60d", help="Creation window, e.g. 7d or 12h")
     reminders.add_argument("--json", action="store_true", help="Print JSON")
+    text_changes = cron_subparsers.add_parser("text-changes", help="Review each change of a job's text")
+    text_changes.add_argument("--since", default="7d", help="Change window, e.g. 7d or 12h")
+    text_changes.add_argument("--json", action="store_true", help="Print JSON")
+    clearance = cron_subparsers.add_parser(
+        "text-clearance", help="Print a ready entry per job for the list of jobs whose text an agent may correct")
+    clearance.add_argument("--json", action="store_true", help="Print JSON")
     cron_list = cron_subparsers.add_parser("list", help="List scheduled jobs")
     _flag(cron_list, "--all", help="Include disabled and completed jobs")
 

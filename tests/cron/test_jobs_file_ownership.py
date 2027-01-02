@@ -81,10 +81,16 @@ class TestSaveJobsOwnershipPreservation:
 
         jobs.save_jobs([{"id": "seed", "prompt": "updated"}])
 
-        assert chown_calls == [(str(jobs_file), 1000, 1000)], (
+        assert {owner for _path, *owner_ids in chown_calls for owner in owner_ids} == {1000}, chown_calls
+        handed_over = [path for path, *_ in chown_calls]
+        assert handed_over.count(str(jobs_file)) == 1, (
             "root rewrite must hand jobs.json back to the previous owner "
             "(uid/gid 1000) instead of leaving it root:600 (#68483)"
         )
+        # The record of the changed text too: the next save of the agent has to read and write there.
+        record = cron_store / "text_changes"
+        assert str(record) in handed_over
+        assert [p for p in handed_over if p.startswith(f"{record}/")], handed_over
 
 
     def test_unprivileged_writer_never_chowns(self, cron_store, monkeypatch):

@@ -46,6 +46,7 @@ from cron.reminders import history as reminder_history
 from cron.reminders.storage import conflict, stored_job as encode_job
 from gateway.session_context import bound_session_key
 from cron.scheduler_ownership import _claim_owner_is_dead
+from cron.text_edits import changes as text_changes
 from cron import extra_fire, jobs_error_text, oneshot_retry, store_health
 from typing import Optional, Dict, List, Any, Callable, Set, Tuple, Union, Collection
 
@@ -324,13 +325,16 @@ def _jobs_lock():
         # stamps from unlocked loads or prior sections can never suppress a needed merge.
         # See #80703.
         _jobs_lock_state.load_stamp = None
+        _jobs_lock_state.shared = False  # True only while other processes are locked out too
         lock_fd = None
         try:
             try:
                 ensure_dirs()
                 lock_fd = open(_jobs_lock_file(), "a+", encoding="utf-8-sig")
                 lock_fd.seek(0)
-                if _acquire_flock(lock_fd, _JOBS_LOCK_TIMEOUT_SECONDS) is False:
+                acquired = _acquire_flock(lock_fd, _JOBS_LOCK_TIMEOUT_SECONDS)
+                _jobs_lock_state.shared = acquired is True
+                if acquired is False:
                     logger.error(
                         "Timed out after %.0fs waiting for the cron "
                         "jobs lock (%s) — another process is holding "
@@ -1523,11 +1527,7 @@ def _record_load_stamp(stamp: Optional[tuple[int, int, int]]) -> None:
     """Remember jobs.json's stamp for the enclosing _jobs_lock() section (no-op outside one) so the
     save path can skip the shrink-merge when disk provably hasn't changed. Capture it BEFORE
     reading: a mid-read sibling then mismatches (fail-safe); stamping after would certify an
-    unseen write.
-
-    Stamping after the read would let that sibling's write be certified as "seen" without being in the
-    loaded payload, wrongly suppressing the recovery. See #80703.
-    """
+    unseen write (#80703)."""
     if getattr(_jobs_lock_state, "depth", 0):
         _jobs_lock_state.load_stamp = stamp
 
@@ -1633,9 +1633,10 @@ def _save_jobs_unlocked(
                 tmp_path = None
                 continue
             # fsync the directory the rename actually landed in (atomic_replace resolves symlinks).
-            replaced = Path(atomic_replace(tmp_path, jobs_file))
-            tmp_path = None
-            fsync_directory(replaced.parent)
+            with text_changes.recorded(jobs_file, _peek_jobs_unlocked(), jobs):
+                replaced = Path(atomic_replace(tmp_path, jobs_file))
+                tmp_path = None
+                fsync_directory(replaced.parent)
             _secure_file(jobs_file)
             _preserve_file_ownership(jobs_file, _stat_before)
             # Invalidate (never refresh) the stamp: a refresh would let a nested save certify disk
@@ -2645,13 +2646,8 @@ def _refresh_claim(jobs: list[dict[str, Any]], claim: Any, expected_owner: str) 
 def heartbeat_run_claim(job_id: str, *, expected_owner: str) -> bool:
     """Refresh a one-shot's ``run_claim`` timestamp while its run is alive, so an expired claim
     really means the claiming process died. Compare-and-refresh on ``expected_owner`` stops a stale
-    runner from extending a claim another process has since taken over.
-
-    Called periodically from the scheduler's run monitor (#62002) so a legitimately long run keeps its claim
-    fresh: an expired claim then really does mean "the claiming process died", and neither another process's
-    tick nor this process's own next tick will re-dispatch or stale-remove the job while the run is in
-    flight. mark_job_run() clears the claim on completion.
-    """
+    runner from extending a claim another process has since taken over. Called periodically from the
+    scheduler's run monitor (#62002); mark_job_run() clears the claim on completion."""
     def apply(jobs, _i, job):
         if job.get("schedule", {}).get("kind") != "once":
             return False

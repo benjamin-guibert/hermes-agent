@@ -29,6 +29,7 @@ def redacted(payload: dict) -> dict:
     (consent prompts carry MCP/vault text) and a batched schedule card's job rows (they quote the job's
     prompt, which can carry a credential)."""
     from gateway.run import _redact_approval_command
+    payload.pop("full_texts", None)  # for a surface that attaches files; the description is complete without it
     payload.update({k: _redact_approval_command(payload[k])
                     for k in ("command", "description", "path", "host", "label", "risk", "why") if k in payload})
     if "effect" in payload:

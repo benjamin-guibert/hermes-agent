@@ -117,6 +117,103 @@ On rollback, the older scheduler sees a disabled script-only job without
 a script. Even a manual run cannot start a cron agent. Leave these entries
 unchanged until you restore a version that supports reminders.
 
+## Text corrections by the agent
+
+An agent can correct the text of its own job without a question when all of
+these are true:
+
+1. The edit comes from the agent that holds the job in its own profile. A
+   subagent asks.
+2. Only the text changes. A new name, time, target, tool, skill, script or
+   model in the same call asks.
+3. A person cleared the job (see below). A job that nobody cleared asks.
+4. A separate model review finds that the job, as the new text describes it,
+   does not spend money, send email, post in public, delete data or use
+   secrets, and that the edit adds no recipient, channel, tool, skill, script,
+   command, outside address or new place to take instructions from.
+5. The change is in the change record before it is saved.
+
+Hermes asks when a check fails or cannot be read. Set
+`cron.text_self_edits: false` to always ask. New jobs, resumed jobs and
+one-time reminders ask as before. Runs without a person, such as a cron run,
+save as before.
+
+### Clear a job
+
+The clearance list is one fixed file:
+
+- Linux: `/etc/hermes/cron-text-clearance.json`
+- macOS: `/private/etc/hermes/cron-text-clearance.json`. The path
+  `/etc/hermes` is the same folder there, but Hermes follows no link to the
+  list.
+
+Only root may be able to change the file and the folders above it, otherwise
+nothing is cleared. The path cannot be configured. On Windows there is no list
+and every edit asks.
+
+1. Run `hermes cron text-clearance --json` in the profile of the agent. It
+   prints one entry per job and writes nothing.
+2. Keep the entries of the jobs that you clear. Fill in `cleared_by` and
+   `cleared_at`.
+3. Put them in the list:
+
+```json
+{
+  "version": 1,
+  "entries": [
+    {
+      "user": "agent",
+      "job_id": "1a2b3c4d5e6f",
+      "job_name": "Morning summary",
+      "hash": "the hash that the command printed",
+      "cleared_by": "your name",
+      "cleared_at": "2027-01-02"
+    }
+  ]
+}
+```
+
+4. Install it.
+
+   Linux:
+
+   ```bash
+   sudo install -D -o root -g root -m 644 list.json /etc/hermes/cron-text-clearance.json
+   ```
+
+   macOS:
+
+   ```bash
+   sudo install -d -o root -g wheel -m 755 /private/etc/hermes
+   sudo install -o root -g wheel -m 644 list.json /private/etc/hermes/cron-text-clearance.json
+   ```
+
+The hash covers every setting of the job and the content of its script, but
+not its text and not what a run writes. A change of any of these ends the
+clearance. A run, a pause and a resume do not.
+
+Hermes does not see everything: a changed skill file, a file that the script
+loads, a global setting such as `cron.model`, or a job file edited by hand
+does not end a clearance.
+
+### Review the changes
+
+Each saved change of a job's text goes in `cron/text_changes/` of the profile,
+from every route: the agent, the command line, the API, a plugin, a run
+without a person, or a restore. Hermes keeps it for 90 days. If the record
+cannot be written, the text is not saved.
+
+Run `hermes cron text-changes --since 7d` to read the changes. Add `--json`
+for machine-readable output. A change that was made where nobody could be asked,
+such as a scheduled run, its script or a command it starts, has the mark
+`unattended` (`"unattended": true` in the JSON).
+
+### The question for an edit
+
+The question for any other edit shows the changed lines, not the whole text.
+On Discord it mentions you, when exactly one person is in the allowed users.
+A long old and new text is attached as two files.
+
 ## Admission recovery
 
 Agent-backed runs retain their fire identity until output and a durable delivery handoff are recorded.

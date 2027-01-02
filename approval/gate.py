@@ -1341,7 +1341,8 @@ def _ask_human(spec: _GateSpec, *, command: str, description: str,
                session_key: str, approval_callback, is_cli: bool, is_gateway: bool,
                is_ask: bool, smart: bool = False, pending_body=None, runs_on: str | None = None,
                why=None, boundary=None, effect=None, once_only: bool = False,
-               kind: str = "command", jobs: Optional[list] = None, file_diff: dict | None = None) -> dict:
+               kind: str = "command", jobs: Optional[list] = None, file_diff: dict | None = None,
+               full_texts: dict | None = None) -> dict:
     """Ask a human (after the optional guardian-LLM step) and turn the answer into the gate result.
 
     ``kind`` picks the card every surface draws (sent only when not ``command``); ``jobs`` (a batched schedule
@@ -1457,7 +1458,7 @@ def _ask_human(spec: _GateSpec, *, command: str, description: str,
             )
             data.update(_kind_field(kind, [{**job, "name": redact_approval_display(str(job.get("name") or "")),
                                              "summary": redact_approval_display(str(job.get("summary") or ""))}
-                                            for job in jobs or ()]))
+                                            for job in jobs or ()], full_texts))
             # Typed rule an expired card may still save for next time (approval/expired_rules.py).
             data.update(rule_proposal_field(pattern_keys, allow_permanent=allow_permanent, kind=spec.noun))
             # Neither a once-only answer nor a card read from another account record shares a parallel call's prompt;

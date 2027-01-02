@@ -852,6 +852,7 @@ gateway:
     schedule_text_choice_always: "`{prefix}approve always` pour toujours autoriser les nouvelles tâches"
     schedule_truncated_full_above: "Aperçu raccourci : la tâche complète ({total} caractères) se trouve dans le message ci-dessus."
     schedule_truncated_deny_only: "Aperçu raccourci ({total} caractères) et la tâche complète n'a pas pu être affichée ici, seul Refuser est donc proposé. Vérifie-la dans la CLI ou l'app de bureau."
+    schedule_edit_truncated_deny_only: "Cette modification est trop longue pour être autorisée ici : ses lignes modifiées ({total} caractères) ne tiennent pas dans les messages de ce chat, seul Refuser est donc proposé. Demande des modifications plus petites, ou vérifie-la dans la CLI ou l'app de bureau."
     schedule_timed_out_card_body: "{notice}\n```\n{command}\n```"
     schedule_text_body: "{heading}\n```\n{command}\n```\n\n"
 
@@ -1330,6 +1331,7 @@ platform:
       [Réponse transformée après la diffusion en continu]
   discord:
     approval:
+      texts_not_attached: "L'ancien et le nouveau texte complets n'ont pas pu être joints. Chaque modification est affichée ci-dessus."
       question: "Voulez-vous que Hermes exécute cette commande ?"
       requested_command_label: "Commande demandée :"
       confirm_title: "Confirmer"

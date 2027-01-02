@@ -753,6 +753,7 @@ gateway:
     schedule_text_choice_always: "`{prefix}approve always`로 새 작업 항상 허용"
     schedule_truncated_full_above: "미리보기가 줄었습니다: 전체 작업({total}자)은 위 메시지에 있습니다."
     schedule_truncated_deny_only: "미리보기가 줄었고({total}자) 전체 작업을 여기에 표시할 수 없어 거부만 제공됩니다. CLI 또는 데스크톱 앱에서 확인하세요."
+    schedule_edit_truncated_deny_only: "이 변경은 여기서 허용하기에 너무 깁니다. 변경된 줄({total}자)이 이 채팅의 메시지에 다 들어가지 않아 거부만 제공됩니다. 더 작은 변경을 요청하거나 CLI 또는 데스크톱 앱에서 확인하세요."
     schedule_timed_out_card_body: "{notice}\n```\n{command}\n```"
     schedule_text_body: "{heading}\n```\n{command}\n```\n\n"
   notify:
@@ -1141,6 +1142,7 @@ platform:
     transformed_notice: "\n\n[스트리밍 후 응답이 변환됨]\n"
   discord:
     approval:
+      texts_not_attached: "이전 및 새 전체 텍스트를 첨부하지 못했습니다. 모든 변경은 위에 표시되어 있습니다."
       question: "Hermes가 이 명령을 실행해도 될까요?"
       requested_command_label: "요청된 명령:"
       confirm_title: "확인"

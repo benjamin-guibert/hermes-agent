@@ -23,6 +23,9 @@ A new per-job option is wired through every surface meant to set it: `hermes_cli
 and `base_url` stay out of the model tool: per-job inference pins belong to the user. A new schedule kind
 adds its distinguishing field to `tools/cronjob_consent.py::schedule_key`.
 
+A new stored field that a run writes goes in `text_edits/record.py::BOOKKEEPING`; any field not named there ends a
+job's text clearance when it changes. A new writer of job texts names itself with `text_edits.changes.written_by`.
+
 Hardening invariants — each guards a real failure; don't weaken without answering for it:
 - **Inactivity watchdog** on cron agent sessions (`_cron_inactivity_seconds()`): default 600s idle,
   `HERMES_CRON_TIMEOUT` overrides, `0` = unlimited. It is idle time, not wall-clock — a stalled

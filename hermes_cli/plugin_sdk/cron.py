@@ -191,14 +191,16 @@ class HostCron:
         skills: Sequence[str] | None = None,
         repeat: int | None = None,
     ) -> JsonRecord:
+        from cron.text_edits import changes as text_changes
         from tools.cronjob_tools import cronjob
 
         with self._bound():
             self._owned(job_id)
-            _check(json.loads(cronjob(
-                "update", job_id=job_id, name=name, schedule=schedule, prompt=prompt, deliver=deliver,
-                skills=None if skills is None else list(_names(skills)), repeat=repeat,
-            )))
+            with text_changes.written_by("plugin"):
+                _check(json.loads(cronjob(
+                    "update", job_id=job_id, name=name, schedule=schedule, prompt=prompt, deliver=deliver,
+                    skills=None if skills is None else list(_names(skills)), repeat=repeat,
+                )))
             return self._owned(job_id)
 
     def pause(self, job_id: str, reason: str | None = None) -> JsonRecord:

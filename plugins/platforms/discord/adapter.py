@@ -648,7 +648,7 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return raw in {"true", "1", "yes", "on"}
 
 
-from plugins.platforms.discord import adapter_message_text as _msg_text
+from plugins.platforms.discord import adapter_message_text as _msg_text, approval_card
 from plugins.platforms.discord.mention_policy import allow_mentions_flags
 from plugins.platforms.discord.adapter_media import (
     DiscordMediaMixin, collect_media_by_origin, files_not_the_senders, media_operation, replied_files_for_turn)
@@ -4995,14 +4995,11 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
         return f"{prefix}{body}{suffix}"
 
     def _approval_mention_content(self) -> Optional[str]:
-        """User mentions for approval prompts, gated on ``discord.approval_mentions``
+        """User mentions for command approvals, gated on ``discord.approval_mentions``
         (``DISCORD_APPROVAL_MENTIONS``). Only numeric allowlist entries; default off."""
         if not self._extra_or_env_flag("approval_mentions", "DISCORD_APPROVAL_MENTIONS", "false", truthy=True):
             return None
-        user_ids = sorted(uid for uid in self._allowed_user_ids if str(uid).isdigit())
-        if not user_ids:
-            return None
-        return " ".join(f"<@{uid}>" for uid in user_ids)
+        return " ".join(f"<@{uid}>" for uid in sorted(u for u in self._allowed_user_ids if str(u).isdigit())) or None
 
     async def _send_prompt(
         self, chat_id: str, metadata: Optional[dict], build, *, fail_log: Optional[str] = None,
@@ -5039,8 +5036,7 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
 
     def _exec_approval_cmd_budget(self, description: str, smart_denied: bool) -> int:
         # Mentions ride in front of the content and count against the 2000-char message cap too.
-        mention = len(self._approval_mention_content() or "") + 1
-        return max(0, super()._exec_approval_cmd_budget(description, smart_denied) - mention)
+        return max(0, super()._exec_approval_cmd_budget(description, smart_denied) - approval_card.room(self))
 
     async def _send_exec_approval_prompt(self, prompt: ExecApprovalPrompt) -> SendResult:
         """Send an approval with content as its canonical payload and an embed for state."""
@@ -5058,24 +5054,16 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
         if view.request_id and not self._observe_exec_approval_settle(prompt.session_key, view):
             view.pending_retire = "gone"  # already gone: how it ended is unknown
 
-        def _build(_channel):
-            content = prompt.text
-            mention_content = self._approval_mention_content()
-            if mention_content:
-                content = f"{mention_content}\n{content}"
+        mention = await approval_card.mention_fields(self)
+
+        def _build(files=(), note=""):
             embed = discord.Embed(
                 title=_truncate_discord_component_text(f"⚠️ {ea_t('gateway.exec_approval.header')}", _DISCORD_EMBED_TITLE_LIMIT),
                 color=discord.Color.orange(),
             )
-            send_kwargs: dict[str, Any] = {"content": content, "embed": embed, "view": view}
-            if mention_content:
-                allowed_mentions_cls = getattr(discord, "AllowedMentions", None)
-                if allowed_mentions_cls is not None:
-                    send_kwargs["allowed_mentions"] = allowed_mentions_cls(
-                        users=True, roles=False, everyone=False, replied_user=False,
-                    )
-            return send_kwargs, view
-        result = await self._send_prompt(prompt.chat_id, prompt.metadata, _build)
+            return {**mention.around(prompt.text + note), "embed": embed, "view": view,
+                    **({"files": files} if files else {})}, view
+        result = await approval_card.send_with_files(self, prompt, _build)
         if result.success and view.pending_retire:
             await view.retire(view.pending_retire)
         return result

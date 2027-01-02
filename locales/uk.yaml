@@ -753,6 +753,7 @@ gateway:
     schedule_text_choice_always: "`{prefix}approve always`, щоб завжди дозволяти нові завдання"
     schedule_truncated_full_above: "Попередній перегляд скорочено: повне завдання ({total} символів) — у повідомленні вище."
     schedule_truncated_deny_only: "Попередній перегляд скорочено ({total} символів), а повне завдання тут показати не вдалося, тож доступне лише «Відхилити». Перегляньте його в CLI або настільному застосунку."
+    schedule_edit_truncated_deny_only: "Ця зміна задовга, щоб дозволити її тут: змінені рядки ({total} символів) не вміщуються в повідомлення цього чату, тому доступне лише відхилення. Попросіть менші зміни або перегляньте її в CLI чи настільному застосунку."
     schedule_timed_out_card_body: "{notice}\n```\n{command}\n```"
     schedule_text_body: "{heading}\n```\n{command}\n```\n\n"
   notify:
@@ -1141,6 +1142,7 @@ platform:
     transformed_notice: "\n\n[Відповідь перетворено після потокового виведення]\n"
   discord:
     approval:
+      texts_not_attached: "Не вдалося прикріпити повні старий і новий тексти. Усі зміни показано вище."
       question: "Дозволити Hermes виконати цю команду?"
       requested_command_label: "Запитана команда:"
       confirm_title: "Підтвердження"

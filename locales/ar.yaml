@@ -753,6 +753,7 @@ gateway:
     schedule_text_choice_always: "`{prefix}approve always` للسماح دائمًا بالمهام الجديدة"
     schedule_truncated_full_above: "تم اختصار المعاينة: المهمة الكاملة ({total} حرفًا) في الرسالة أعلاه."
     schedule_truncated_deny_only: "تم اختصار المعاينة ({total} حرفًا) وتعذّر عرض المهمة الكاملة هنا، لذا يُعرض الرفض فقط. راجعها في واجهة سطر الأوامر أو تطبيق سطح المكتب."
+    schedule_edit_truncated_deny_only: "هذا التغيير أطول من أن يُسمح به هنا: الأسطر المتغيرة ({total} حرفًا) لا تتسع لها رسائل هذه المحادثة، لذا يُعرض الرفض فقط. اطلب تغييرات أصغر أو راجعه في CLI أو تطبيق سطح المكتب."
     schedule_timed_out_card_body: "{notice}\n```\n{command}\n```"
     schedule_text_body: "{heading}\n```\n{command}\n```\n\n"
   notify:
@@ -1141,6 +1142,7 @@ platform:
     transformed_notice: "\n\n[تم تحويل الرد بعد البث]\n"
   discord:
     approval:
+      texts_not_attached: "تعذّر إرفاق النص القديم والجديد كاملين. كل التغييرات معروضة أعلاه."
       question: "هل تريد أن يشغّل Hermes هذا الأمر؟"
       requested_command_label: "الأمر المطلوب:"
       confirm_title: "تأكيد"

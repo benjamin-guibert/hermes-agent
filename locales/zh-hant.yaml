@@ -753,6 +753,7 @@ gateway:
     schedule_text_choice_always: "`{prefix}approve always` 一律允許新工作"
     schedule_truncated_full_above: "預覽已縮短：完整工作（{total} 個字元）在上面的訊息中。"
     schedule_truncated_deny_only: "預覽已縮短（{total} 個字元），且此處無法顯示完整工作，因此只提供拒絕。請在 CLI 或桌面應用程式中檢視。"
+    schedule_edit_truncated_deny_only: "此變更太長，無法在此允許：變更的行（{total} 個字元）超出此聊天可顯示的訊息範圍，因此只提供拒絕。請要求較小的變更，或在 CLI 或桌面應用程式中檢視。"
     schedule_timed_out_card_body: "{notice}\n```\n{command}\n```"
     schedule_text_body: "{heading}\n```\n{command}\n```\n\n"
   notify:
@@ -1141,6 +1142,7 @@ platform:
     transformed_notice: "\n\n[回應已在串流後轉換]\n"
   discord:
     approval:
+      texts_not_attached: "無法附上完整的舊文字和新文字。所有變更均顯示在上方。"
       question: "要讓 Hermes 執行這個指令嗎？"
       requested_command_label: "要求執行的指令："
       confirm_title: "確認"

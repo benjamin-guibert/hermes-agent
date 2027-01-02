@@ -7,12 +7,14 @@ import logging
 
 from aiohttp import web
 
+from cron.text_edits import changes as text_changes
+
 logger = logging.getLogger("gateway.platforms.api_server")
 
 
 def job_response(adapter, fn, job_id: str, *, notify: bool, invalid_input=()) -> web.Response:
     """Run ``fn(job_id)``: 404 when falsy, else ``{"job": ...}``; an ``invalid_input`` exception
-    -> 400 (the client's value was rejected), any other -> 500."""
+    -> 400 (the client's value was rejected), a text change that cannot be recorded -> 503, any other -> 500."""
     from gateway.platforms import api_server as facade
     try:
         job = fn(job_id)
@@ -23,6 +25,9 @@ def job_response(adapter, fn, job_id: str, *, notify: bool, invalid_input=()) ->
         return web.json_response({"job": job})
     except invalid_input as e:
         return web.json_response({"error": str(e)}, status=400)
+    except text_changes.TextChangeNotRecorded as e:
+        logger.warning("Cron jobs API: text change of job %s refused: %s", job_id, e)
+        return web.json_response({"error": text_changes.NOT_RECORDED}, status=503)
     except Exception as e:  # the HTTP boundary: a redacted 500, the traceback stays in the log
         logger.warning("Cron jobs API store call failed for job %s", job_id, exc_info=True)
         return adapter._cron_error_response(e)
@@ -61,5 +66,6 @@ async def handle_update_job(adapter, request: web.Request) -> web.Response:
     cron_update = facade._cron_update
     if cron_update is None:
         return web.json_response({"error": "Cron module not available"}, status=501)
-    return job_response(adapter, lambda jid: cron_update(jid, sanitized), job_id, notify=True,
-                        invalid_input=ValueError)
+    with text_changes.written_by("API"):
+        return job_response(adapter, lambda jid: cron_update(jid, sanitized), job_id, notify=True,
+                            invalid_input=ValueError)

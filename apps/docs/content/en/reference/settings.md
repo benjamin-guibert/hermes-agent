@@ -469,6 +469,7 @@ A flag lasts for one launch. API keys and other secrets are variables, not setti
 | `cron.script_timeout_seconds` | `3600` | `HERMES_CRON_SCRIPT_TIMEOUT` **(wins)** |  | [Environment Variables](./environment-variables.md) |
 | `cron.self_reminders` | `true` |  |  | [Scheduled Tasks (Cron)](../user-guide/features/cron.md) |
 | `cron.session_db_timeout_seconds` | `10` | `HERMES_CRON_SESSION_DB_TIMEOUT` **(wins)** |  | [Advanced settings](./advanced-settings.md) |
+| `cron.text_self_edits` | `true` |  |  | [Scheduled Tasks (Cron)](../user-guide/features/cron.md) |
 | `cron.update_fence_grace_minutes` | `60` |  |  | [Scheduled Tasks (Cron)](../user-guide/features/cron.md) |
 | `cron.wrap_response` | `true` |  |  | [Scheduled Tasks (Cron)](../user-guide/features/cron.md) |
 

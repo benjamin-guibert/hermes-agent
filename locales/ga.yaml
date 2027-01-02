@@ -753,6 +753,7 @@ gateway:
     schedule_text_choice_always: "`{prefix}approve always` chun jabanna nua a cheadú i gcónaí"
     schedule_truncated_full_above: "Réamhamharc giorraithe: tá an jab iomlán ({total} carachtar) sa teachtaireacht thuas."
     schedule_truncated_deny_only: "Réamhamharc giorraithe ({total} carachtar) agus níorbh fhéidir an jab iomlán a thaispeáint anseo, mar sin níl ach Diúltaigh ar fáil. Athbhreithnigh é sa CLI nó san aip deisce."
+    schedule_edit_truncated_deny_only: "Tá an t-athrú seo rófhada le ceadú anseo: ní luíonn na línte athraithe ({total} carachtar) sna teachtaireachtaí is féidir leis an gcomhrá seo a thaispeáint, mar sin níl ach Diúltaigh ar fáil. Iarr athruithe níos lú, nó athbhreithnigh é sa CLI nó san aip deisce."
     schedule_timed_out_card_body: "{notice}\n```\n{command}\n```"
     schedule_text_body: "{heading}\n```\n{command}\n```\n\n"
   notify:
@@ -1141,6 +1142,7 @@ platform:
     transformed_notice: "\n\n[Freagra athraithe tar éis sruthú]\n"
   discord:
     approval:
+      texts_not_attached: "Níorbh fhéidir an seantéacs agus an téacs nua iomlán a cheangal. Tá gach athrú le feiceáil thuas."
       question: "An bhfuil tú ag iarraidh go rithfeadh Hermes an t-ordú seo?"
       requested_command_label: "Ordú iarrtha:"
       confirm_title: "Dearbhaigh"

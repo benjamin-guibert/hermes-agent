@@ -19,6 +19,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from cron.text_edits import changes as text_changes
 from hermes_cli.web_deps import late
 from hermes_cli.isolated_scope import scope_to_launch_profile
 from hermes_cli.web_server_cron import (
@@ -741,11 +742,14 @@ def _update_cron_job_sync(job_id: str, body: CronJobUpdate, profile: Optional[st
         if any(effective.get(key) != existing.get(key) for key in ("no_agent", "deliver", "failure_deliver")):
             _validate_dashboard_cron_inbox(effective)
         _validate_dashboard_cron_security(profile_name, effective, updates)
-        job = _mutate_cron_for_profile(profile_name, "update_job", job_id, updates)
+        with text_changes.written_by("API"):
+            job = _mutate_cron_for_profile(profile_name, "update_job", job_id, updates)
     except HTTPException:
         raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except text_changes.TextChangeNotRecorded as exc:
+        raise HTTPException(status_code=503, detail=text_changes.NOT_RECORDED) from exc
     return _found(job)
 
 

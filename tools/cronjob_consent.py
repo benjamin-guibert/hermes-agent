@@ -13,7 +13,8 @@ from, never from the model's say-so:
 - ``outward`` (T3): it can act outside the person's own chat (posts elsewhere, runs a script,
   write-capable or MCP toolsets). Its own card every time; "Always allow new jobs" never covers it.
 
-Edits always ask ("Change this job?"), and so does resuming a paused job. Where nobody can answer a
+Edits ask ("Change this job?"), and so does resuming a paused job. One does not: an agent's text-only edit of its own
+job, when a person cleared that job (``cron/text_edits/exemption.py``). Where nobody can answer a
 card (cron runs, ``-q``, kanban workers, unattended platforms) jobs save as they always did.
 """
 
@@ -22,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import hashlib
+import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime
@@ -30,7 +32,9 @@ from typing import Any, Optional
 from pathlib import Path
 
 from agent.subagent_lifecycle import get_active_subagent_parent
-from approval import context as approval_context, gate, schedule_card, smart
+from agent.redact import redact_sensitive_text
+from agent.turn_facade import detached_fork_origin
+from approval import context as approval_context, gate, preapproved, schedule_card, smart
 from cron import jobs as cron_jobs
 from cron.jobs_normalize import TOOLSETS_DEFAULTED
 from cron.missed_runs import job_catches_up
@@ -38,6 +42,8 @@ from cron.routine_offer import offering
 from cron.reminders import history as reminder_history
 from cron.reminders.policy import eligible
 from cron.suggestions import suggestion_policy
+from cron.text_edits import changes as text_changes, diff as text_diff, exemption
+from cron.text_edits.record import definition, differences
 from gateway.session_context import reminder_started
 from hermes_cli.config import load_config_readonly
 from hermes_cli.config_backend import ConfigBackendUnavailable
@@ -455,7 +461,8 @@ def _refuse_unwatched(action: str, name: str) -> None:
 
 
 def ask_card(*, action: str, name: str, description: str, display_target: str, kind: str = "schedule",
-             once_only: bool = False, pattern_key: str = CREATE_KEY, jobs: Optional[list] = None) -> Optional[dict]:
+             once_only: bool = False, pattern_key: str = CREATE_KEY, jobs: Optional[list] = None,
+             full_texts: Optional[dict[str, str]] = None) -> Optional[dict]:
     """Show one schedule card; the gate result on approval (``include`` = 1-based jobs kept on a batched
     card), None when no card can be shown here; raises ``ScheduleDeclined`` otherwise."""
     reason = _skip_reason(pattern_key)
@@ -465,7 +472,7 @@ def ask_card(*, action: str, name: str, description: str, display_target: str, k
     _refuse_unwatched(action, name)
     # Cards follow ``cron.proactive`` and whether anyone can answer, never ``approvals.mode`` or yolo.
     result = schedule_card.ask_schedule_card(display_target=display_target, description=description, pattern_key=pattern_key,
-                                    kind=kind, once_only=once_only, jobs=jobs)
+                                    kind=kind, once_only=once_only, jobs=jobs, full_texts=full_texts)
     if result.get("approved"):
         return result
     message = {
@@ -686,6 +693,9 @@ EDIT_CARD_FIELDS = (
      else ", ".join(sorted(j["enabled_toolsets"])) or "none"),
     ("workdir", "workdir", lambda j: j.get("workdir") or ""),
     ("model", "model", lambda j: "/".join(p for p in (j.get("provider"), j.get("model")) if p)),
+    ("base_url", "model address", lambda j: j.get("base_url") or ""),
+    ("reasoning_effort", "reasoning effort", lambda j: j.get("reasoning_effort") or ""),
+    ("interpreter", "script runs with", lambda j: j.get("interpreter") or ""),
     ("state", "state", lambda j: "paused" if cron_jobs.effective_job_state(j) == "paused" else "active"),
 )
 
@@ -695,6 +705,48 @@ EDIT_CARD_FIELDS = (
 _EXACT_FIELDS = {"jitter_seconds": lambda j: int(j.get("jitter_seconds") or 0)}
 
 
+# Saved with no question of their own; a card that is shown for another change names them too.
+_QUIET_FIELDS = frozenset({"name", "wrap_response"})
+# Parts of a field the card shows in its own words.
+_SHOWN_AS = {"skill": "skills", "schedule_display": "schedule", "provider": "model", "monitor_script": "monitor",
+             "monitor_url": "monitor", TOOLSETS_DEFAULTED: "enabled_toolsets", "origin": "wake_me", "wake_route": "wake_me"}
+
+
+_MASKED = "(a value in this text looks like a secret: it is hidden here, and a change inside it does not show)"
+
+
+def _field_change(label: str, old: str, new: str) -> str:
+    """A diff line no longer starts with its key, so what looks like a secret is masked before the diff, and said."""
+    if not text_diff.shows_lines(old, new):
+        return text_diff.field_change(label, old, new)
+    old_shown, new_shown = redact_sensitive_text(old), redact_sensitive_text(new)
+    masked = (old_shown, new_shown) != (old, new)
+    return text_diff.field_change(label, old_shown, new_shown) + (f"\n{_MASKED}" if masked else "")
+
+
+def _raw(value: Any) -> str:
+    return "" if value is None else value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def _edit_changes(job: dict[str, Any], after: dict[str, Any]) -> list[str]:
+    """Every field that differs in the two records, as the card says it. Empty: nothing to consent to."""
+    shown, listed = [], set()
+    for key, label, show in EDIT_CARD_FIELDS:
+        if _edit_changed(key, show, job, after):
+            listed.add(key)
+            shown.append(_field_change(label, show(job), show(after)))
+    known = {key for key, _label, _show in EDIT_CARD_FIELDS}
+    rest = [key for key in sorted(differences(definition(job), definition(after)))
+            if key not in listed and _SHOWN_AS.get(key) not in listed and _raw(job.get(key)) != _raw(after.get(key))]
+    lines = {key: _field_change(key, _raw(job.get(key)), _raw(after.get(key))) for key in rest}
+    # A listed field here is stored in another form that reads the same (a list in another order).
+    quiet = _QUIET_FIELDS | known
+    shown += [line for key, line in lines.items() if key not in quiet]
+    return shown + [line for key, line in lines.items() if key in quiet] if shown else []
+
+
+# ``save_edit`` compares these only after a card.
+_NOT_IN_FINGERPRINT = frozenset({"base_url", "reasoning_effort", "interpreter"})
 _FINGERPRINT_BY_PATH = {"script": lambda j: j.get("script") or "",
                         "monitor": lambda j: (j.get("monitor_script") or "", j.get("monitor_url") or "")}
 
@@ -709,7 +761,8 @@ def _edit_fingerprint(job: dict[str, Any]) -> tuple:
     (completed count, next run) is left out: a run that finishes meanwhile is kept."""
     # Script fields by path, not by their code preview: no file is read under the jobs lock (the code
     # itself is checked by content, ``shown_inputs``).
-    return (*(_FINGERPRINT_BY_PATH.get(key, show)(job) for key, _label, show in EDIT_CARD_FIELDS),
+    return (*(_FINGERPRINT_BY_PATH.get(key, show)(job) for key, _label, show in EDIT_CARD_FIELDS
+              if key not in _NOT_IN_FINGERPRINT),
             *(f(job) for f in _EXACT_FIELDS.values()),
             schedule_key(job.get("schedule")), bool(job.get("enabled", True)))
 
@@ -733,7 +786,10 @@ def save_edit(job: dict[str, Any], updates: dict[str, Any], *, asked: bool, resu
     current = cron_jobs.get_job(job["id"])
     if current is None:
         return None, "That job was removed before this change was saved; nothing was saved."
-    if asked and _edit_fingerprint(current) != _edit_fingerprint(job):
+    # After a card every stored field counts, also one no card names. An edit that got no card (a scheduled run) is
+    # refused for the fields it always was, and no more.
+    if asked and (_edit_fingerprint(current) != _edit_fingerprint(job)
+                  or (shown_inputs is not None and differences(definition(current), definition(job)))):
         return None, ("That job was changed while this card waited (paused, resumed or edited elsewhere); "
                       "nothing was saved. Look at the job again before offering the change.")
     # The code the card showed, by content, and the folder, against what the saved job would use now: never two
@@ -788,8 +844,7 @@ def approve_job_edit(job: dict[str, Any], after: dict[str, Any], updates: dict[s
     of ``changed_since_card``; None with no card), for ``save_edit`` to keep and re-check. ``resume`` words
     a run that is already overdue. Raises ``ScheduleDeclined`` when the user does not approve, or when a one-shot's new time passed while the
     card waited (a decline, never an error after consent)."""
-    changes = [f"{label}: {show(job) or '(none)'} -> {show(after) or '(none)'}"
-               for key, label, show in EDIT_CARD_FIELDS if _edit_changed(key, show, job, after)]
+    changes = _edit_changes(job, after)
     done = (job.get("repeat") or {}).get("completed") or 0
     if "repeat" in updates and done:  # "runs: 5 -> 2" with 3 done leaves none: say so
         changes.append(f"{done} runs already done")
@@ -808,7 +863,8 @@ def approve_job_edit(job: dict[str, Any], after: dict[str, Any], updates: dict[s
     moved_once = bool({"schedule", "state", "enabled"} & set(updates)) and (after.get("schedule") or {}).get("kind") == "once"
     # Its own key, never persisted (once_only): an "Always allow new jobs" grant does not cover an edit.
     shown = ask_card(action="update", name=name, kind="schedule_edit", once_only=True, pattern_key=_EDIT_KEY,
-                     description=f"Change \"{name}\": " + "; ".join(changes) + f"\n{_why(turn_user_request())}"
+                     full_texts=_full_texts(job, after),
+                     description=f"Change \"{name}\": " + text_diff.joined(changes) + f"\n{_why(turn_user_request())}"
                                  + (_answer_by(after.get("next_run_at")) if moved_once and not answer_by else ""),
                      display_target=f"<cronjob_manage> (change \"{name}\")")
     if shown is None and after.get("wake_me"):
@@ -819,6 +875,35 @@ def approve_job_edit(job: dict[str, Any], after: dict[str, Any], updates: dict[s
     if shown is not None and (changed := changed_since_card(after, *seen)):
         raise _declined(changed)
     return (previewed, seen) if shown is not None else (None, None)
+
+
+def _full_texts(job: dict[str, Any], after: dict[str, Any]) -> Optional[dict[str, str]]:
+    """The whole old and new task text, for a surface that can attach them to the card; None when it is short."""
+    old, new = job.get("prompt") or "", after.get("prompt") or ""
+    return {"old": old, "new": new} if old != new and (text_diff.is_long(old) or text_diff.is_long(new)) else None
+
+
+TEXT_SAVED = ("Saved with no question: only the text of this job changed, and the job is cleared for that. The change is "
+              "in the record the user reads (`hermes cron text-changes`).")
+
+
+def save_own_text_edit(job: dict[str, Any], updates: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """The saved job when this edit needs no question, else None: ask as for every other edit. Only where a card
+    could be answered: elsewhere, and in a turn nobody may approve in, the edit keeps its present path."""
+    if _skip_reason(_EDIT_KEY) or detached_fork_origin() or approval_context.is_unwatched_local_turn() \
+            or preapproved.is_active(gate.get_current_session_key()):
+        return None
+    checked = exemption.check(job["id"], updates, lambda old, new: not text_diff.has_unseen(new)
+                              and smart.smart_text_edit_review(old, new, text_diff.changed_lines(old, new)))
+    return exemption.save(checked) if checked is not None else None
+
+
+def text_writer(approve: bool, shown_inputs: Optional[tuple]):
+    """Names an agent's save in the text change record; any other caller of the tool names itself."""
+    if not approve:
+        return contextlib.nullcontext()
+    asked = shown_inputs is not None  # a text change that got no card had nobody who could answer one
+    return text_changes.written_by("tool", asked=asked, unattended=not asked)
 
 
 def merged_edit(job: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:

@@ -812,7 +812,7 @@ platforms the gateway would start, and scheduled jobs. No key values are printed
 ## `hermes cron`
 
 ```bash
-hermes cron <list|create|edit|pause|resume|run|cancel|remove|status|runs|incidents|notepad|doctor|tick>
+hermes cron <list|create|edit|pause|resume|run|cancel|remove|status|runs|incidents|notepad|reminders|text-changes|text-clearance|doctor|tick>
 ```
 
 | Subcommand | Description |
@@ -829,6 +829,9 @@ hermes cron <list|create|edit|pause|resume|run|cancel|remove|status|runs|inciden
 | `runs [job_id]` | Show durable execution attempts, optionally for one job. `--limit N` (1–500). |
 | `incidents [list\|ack <id>]` | List or acknowledge durable cron failure incidents. `--state` filters by lifecycle state. |
 | `notepad <job_id> [list\|get\|set\|delete] [key] [value]` | Read or write a job's durable notepad: key/value notes that persist across runs and are shown to the job's later runs (for example a cursor or last-seen ID). Do not store secrets there. |
+| `reminders` | Review reminders saved without a card. `--since 7d`, `--json`. |
+| `text-changes` | List each saved change of a job's text in this profile: old and new text, time, source, and with or without a question. `--since 7d` (default), `--json`. |
+| `text-clearance` | Print one ready entry per job for the [clearance list](../user-guide/features/cron.md#text-corrections-by-the-agent). Writes nothing. `--json`. |
 | `doctor` | Read-only fleet health check: failed runs, failed deliveries, overdue/missing `next_run_at`, missing scripts or workdirs. Exits non-zero when issues are found. |
 | `tick` | Run due jobs once and exit. |
 
